@@ -119,6 +119,9 @@ public class AccountDeletionStoreSqlTests(SqlDatabaseFixture fixture) : IClassFi
         public Guid Batch { get; } = Guid.NewGuid();
         public Guid Person { get; } = Guid.NewGuid();
         public Guid Location { get; } = Guid.NewGuid();
+        public Guid AliceOnlyLib { get; } = Guid.NewGuid();      // in Shared, only Alice is a member
+        public Guid SoloCopyOfShared { get; } = Guid.NewGuid();  // Alice's own copy of the shared work
+        public Guid SoloEditionOfShared { get; } = Guid.NewGuid();
     }
 
     private async Task<Ids> SeedAsync(SqlConnection conn)
@@ -129,6 +132,8 @@ public class AccountDeletionStoreSqlTests(SqlDatabaseFixture fixture) : IClassFi
             x.Alice, x.Bob, x.Solo, x.Shared, x.BobHome, x.SoloLib, x.SharedLib, x.BobLib,
             x.SoloWork, x.SoloEdition, x.SoloItem, x.SharedWork, x.SharedEdition, x.SharedItem,
             x.BobWork, x.BobItem, x.Tag, x.Batch, x.Person, x.Location,
+            x.AliceOnlyLib, x.SoloCopyOfShared, x.SoloEditionOfShared,
+            SoloEditionOfSharedCover = $"/uploads/covers/{x.SoloEditionOfShared}/front.jpg",
             AliceSub = "auth0|alice-" + x.Alice.ToString("N"),
             BobSub = "auth0|bob-" + x.Bob.ToString("N"),
             SoloCover = $"/uploads/covers/{x.SoloEdition}/front.jpg",
@@ -147,18 +152,22 @@ public class AccountDeletionStoreSqlTests(SqlDatabaseFixture fixture) : IClassFi
                 (@Bob, @Shared, 'Member', '2025-02-01'),
                 (@Bob, @BobHome, 'Owner', '2025-01-01');
             insert dbo.Library (Id, HouseholdId, Name, IsDefault) values
-                (@SoloLib, @Solo, 'Main Library', 1), (@SharedLib, @Shared, 'Main Library', 1), (@BobLib, @BobHome, 'Main Library', 1);
+                (@SoloLib, @Solo, 'Main Library', 1), (@SharedLib, @Shared, 'Main Library', 1), (@BobLib, @BobHome, 'Main Library', 1),
+                (@AliceOnlyLib, @Shared, 'Alice shelf', 0);
             insert dbo.LibraryMember (LibraryId, AccountId, Role, CreatedUtc) values
                 (@SoloLib, @Alice, 'Owner', '2025-01-01'),
                 (@SharedLib, @Alice, 'Owner', '2025-01-01'),
                 (@SharedLib, @Bob, 'Member', '2025-02-01'),
-                (@BobLib, @Bob, 'Owner', '2025-01-01');
+                (@BobLib, @Bob, 'Owner', '2025-01-01'),
+                (@AliceOnlyLib, @Alice, 'Owner', '2025-03-01');
             insert dbo.HouseholdLocation (Id, HouseholdId, Name) values (@Location, @Solo, 'Den');
             insert dbo.HouseholdCategory (HouseholdId, Name) values (@Solo, 'Fiction');
             insert dbo.Person (Id, DisplayName) values (@Person, 'Some Author');
 
             insert dbo.Work (Id, Title) values (@SoloWork, 'Solo book'), (@SharedWork, 'Shared book'), (@BobWork, 'Bob book');
-            insert dbo.Edition (Id, WorkId, CoverImageUrl) values (@SoloEdition, @SoloWork, @SoloCover), (@SharedEdition, @SharedWork, null);
+            insert dbo.Edition (Id, WorkId, CoverImageUrl) values
+                (@SoloEdition, @SoloWork, @SoloCover), (@SharedEdition, @SharedWork, null),
+                (@SoloEditionOfShared, @SharedWork, @SoloEditionOfSharedCover);
             insert dbo.EditionIdentifier (EditionId, IdentifierTypeId, Value, NormalizedValue) values (@SoloEdition, 2, '978-0-14-044913-6', '9780140449136');
             insert dbo.EditionImage (Id, EditionId, ImageSize, Url) values (newid(), @SoloEdition, 'L', @SoloImage);
             insert dbo.WorkContributor (WorkId, PersonId, RoleId) values (@SoloWork, @Person, 1);
@@ -166,7 +175,8 @@ public class AccountDeletionStoreSqlTests(SqlDatabaseFixture fixture) : IClassFi
             insert dbo.LibraryItem (Id, HouseholdId, LibraryId, WorkId, EditionId, Title, LocationId, CustomCoverUrl) values
                 (@SoloItem, @Solo, @SoloLib, @SoloWork, @SoloEdition, 'Solo book', @Location, @SoloItemCover),
                 (@SharedItem, @Shared, @SharedLib, @SharedWork, @SharedEdition, 'Shared book', null, null),
-                (@BobItem, @BobHome, @BobLib, @BobWork, null, 'Bob book', null, null);
+                (@BobItem, @BobHome, @BobLib, @BobWork, null, 'Bob book', null, null),
+                (@SoloCopyOfShared, @Solo, @SoloLib, @SharedWork, @SoloEditionOfShared, 'Shared book (Alice copy)', null, null);
 
             insert dbo.Tag (Id, HouseholdId, Name, NormalizedName) values (@Tag, @Solo, 'Favourites', 'FAVOURITES');
             insert dbo.WorkTag (WorkId, TagId) values (@SoloWork, @Tag);
@@ -200,8 +210,9 @@ public class AccountDeletionStoreSqlTests(SqlDatabaseFixture fixture) : IClassFi
 
         // What the endpoint cleans up afterwards
         Assert.Equal(1, result.HouseholdsDeleted);
-        Assert.Equal(new[] { x.SoloItem }, result.ItemIds);
+        Assert.Equal(new[] { x.SoloItem, x.SoloCopyOfShared }.OrderBy(g => g), result.ItemIds.OrderBy(g => g));
         Assert.Contains($"/uploads/covers/{x.SoloEdition}/front.jpg", result.CoverUrls);
+        Assert.Contains($"/uploads/covers/{x.SoloEditionOfShared}/front.jpg", result.CoverUrls);
         Assert.Contains($"/uploads/item-covers/{x.SoloItem}/photo.jpg", result.CoverUrls);
 
         // Alice and everything only she had are gone
@@ -222,6 +233,14 @@ public class AccountDeletionStoreSqlTests(SqlDatabaseFixture fixture) : IClassFi
         Assert.Equal(1, await Count(conn, "select count(*) from dbo.Household where Id = @Shared", new { x.Shared }));
         Assert.Equal(1, await Count(conn, "select count(*) from dbo.LibraryItem where Id = @SharedItem", new { x.SharedItem }));
         Assert.Equal(1, await Count(conn, "select count(*) from dbo.Edition where Id = @SharedEdition", new { x.SharedEdition }));
+        Assert.Equal(1, await Count(conn, "select count(*) from dbo.Work where Id = @SharedWork", new { x.SharedWork }));
+
+        // Alice's own edition of a work another household also owns is still removed
+        Assert.Equal(0, await Count(conn, "select count(*) from dbo.Edition where Id = @SoloEditionOfShared", new { x.SoloEditionOfShared }));
+
+        // A shared-household library only Alice belonged to is handed to Bob, not left with no one
+        Assert.Equal("Owner", await conn.ExecuteScalarAsync<string>(
+            "select Role from dbo.LibraryMember where AccountId = @Bob and LibraryId = @AliceOnlyLib", new { x.Bob, x.AliceOnlyLib }));
         Assert.Equal("Owner", await conn.ExecuteScalarAsync<string>(
             "select Role from dbo.AccountHousehold where AccountId = @Bob and HouseholdId = @Shared", new { x.Bob, x.Shared }));
         Assert.Equal("Owner", await conn.ExecuteScalarAsync<string>(

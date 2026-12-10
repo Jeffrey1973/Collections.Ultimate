@@ -56,12 +56,23 @@ public sealed class AccountDeletionStore(SqlConnectionFactory db) : IAccountDele
 
         begin transaction;
 
+        -- Hold the membership rows of every household this account is in until commit, so a
+        -- join or another deletion in one of them waits instead of racing this one.
+        create table #Mine (Id uniqueidentifier primary key);
+        insert #Mine (Id)
+        select HouseholdId from dbo.AccountHousehold with (updlock, holdlock)
+        where AccountId = @AccountId;
+
+        declare @locked int;
+        select @locked = count(*)
+        from dbo.AccountHousehold ah with (updlock, holdlock)
+        join #Mine m on m.Id = ah.HouseholdId;
+
         insert #H (Id)
-        select ah.HouseholdId
-        from dbo.AccountHousehold ah
-        where ah.AccountId = @AccountId
-          and not exists (select 1 from dbo.AccountHousehold o
-                          where o.HouseholdId = ah.HouseholdId and o.AccountId <> @AccountId);
+        select m.Id
+        from #Mine m
+        where not exists (select 1 from dbo.AccountHousehold o
+                          where o.HouseholdId = m.Id and o.AccountId <> @AccountId);
 
         insert #I (Id)
         select i.Id from dbo.LibraryItem i join #H h on h.Id = i.HouseholdId;
@@ -88,9 +99,6 @@ public sealed class AccountDeletionStore(SqlConnectionFactory db) : IAccountDele
         -- Keep any work or edition still on someone else's shelf
         delete w from #W w where exists (select 1 from dbo.LibraryItem i where i.WorkId = w.Id);
         delete e from #E e where exists (select 1 from dbo.LibraryItem i where i.EditionId = e.Id);
-        delete e from #E e
-        where exists (select 1 from dbo.Edition ed where ed.Id = e.Id
-                      and not exists (select 1 from #W w where w.Id = ed.WorkId));
 
         insert #Covers (Url)
         select ed.CoverImageUrl from dbo.Edition ed join #E e on e.Id = ed.Id
@@ -155,6 +163,21 @@ public sealed class AccountDeletionStore(SqlConnectionFactory db) : IAccountDele
         from dbo.LibraryMember lm
         join nextLibraryOwner n on n.LibraryId = lm.LibraryId and n.AccountId = lm.AccountId
         where n.rn = 1;
+
+        -- Libraries in shared households that only this account was a member of:
+        -- make a remaining household member (Owner first, then longest-standing) their Owner
+        with orphanLibrary as (
+            select l.Id as LibraryId, ah.AccountId,
+                   row_number() over (partition by l.Id
+                                      order by case when ah.Role = 'Owner' then 0 else 1 end, ah.CreatedUtc, ah.AccountId) as rn
+            from dbo.Library l
+            join dbo.LibraryMember me on me.LibraryId = l.Id and me.AccountId = @AccountId
+            join dbo.AccountHousehold ah on ah.HouseholdId = l.HouseholdId and ah.AccountId <> @AccountId
+            where not exists (select 1 from dbo.LibraryMember x
+                              where x.LibraryId = l.Id and x.AccountId <> @AccountId)
+        )
+        insert dbo.LibraryMember (LibraryId, AccountId, Role)
+        select LibraryId, AccountId, 'Owner' from orphanLibrary where rn = 1;
 
         -- The account itself
         delete from dbo.LibraryMember where AccountId = @AccountId;
