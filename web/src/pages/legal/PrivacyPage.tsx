@@ -39,9 +39,11 @@ export default function PrivacyPage() {
         <li><strong>Sign-in:</strong> sign-in is handled by Auth0 (Okta), which receives your email address and the details from the sign-in method you pick.</li>
         <li><strong>Hosting:</strong> your library and cover photos are stored on servers we rent from a hosting provider, which does not use them for its own purposes.</li>
         <li>
-          <strong>Book lookups:</strong> when you look up a book, the app sends the ISBN or title to public book
-          catalogs such as Open Library, Google Books and the Library of Congress to fill in its details. Your name
-          and email are not sent, but those services can see the IP address the request comes from.
+          <strong>Book lookups and covers:</strong> when you look up a book, the app sends the ISBN or title to
+          public book catalogs such as Open Library, Google Books and the Library of Congress to fill in its
+          details. When you browse your library, your device may load cover pictures straight from Google Books
+          or Open Library, which tells them the ISBN of that book. Your name and email are not sent, but those
+          services can see the IP address the request comes from.
         </li>
         <li><strong>The law:</strong> we may disclose information if the law requires it.</li>
       </ul>
@@ -56,9 +58,19 @@ export default function PrivacyPage() {
       <p>
         We keep your information while your account exists. You can delete your account at any time from
         the <Link to="/account">Account page</Link> (open the menu with your name, then Account). Deleting it
-        removes your account, your sign-in, and every household where you are the only member, with all its
-        books and cover photos. In a household you share with others, the books stay with that household,
-        and you are removed from it.
+        removes your account and every household where you are the only member, with all its books, and
+        deletes the cover photos uploaded to those books. In a household you share with others, the books stay
+        with that household, and you are removed from it.
+      </p>
+      <p>
+        We also try to remove your sign-in with Auth0 at the same time. If that can't be done straight away,
+        the Account page tells you, and you can ask us through the support page to finish it. The same goes
+        for any cover photo that could not be deleted at once.
+      </p>
+      <p>
+        Backups made before you deleted your account are not changed. They are deleted as they expire:
+        copies on our own server within about 15 days, and encrypted off-site copies at the end of our
+        backup retention period.
       </p>
 
       <h2>Children</h2>

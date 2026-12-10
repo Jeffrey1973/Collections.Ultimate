@@ -25,15 +25,17 @@ import CompleteProfileModal from './components/CompleteProfileModal.tsx'
 function AppContent() {
   const { needsProfileCompletion, updateUserProfile } = useAuth()
 
+  // Only inside the signed-in app, so the public pages stay readable.
+  const profileModal = needsProfileCompletion && (
+    <CompleteProfileModal
+      onComplete={(firstName, lastName, displayName) => {
+        updateUserProfile(firstName, lastName, displayName)
+      }}
+    />
+  )
+
   return (
     <>
-      {needsProfileCompletion && (
-        <CompleteProfileModal
-          onComplete={(firstName, lastName, displayName) => {
-            updateUserProfile(firstName, lastName, displayName)
-          }}
-        />
-      )}
       <BrowserRouter>
         <Routes>
           {/* Public route — login page (no Layout chrome) */}
@@ -47,6 +49,7 @@ function AppContent() {
           {/* Protected routes — require authentication when Auth0 is configured */}
           <Route path="*" element={
             <ProtectedRoute>
+              {profileModal}
               <Layout>
                 <Routes>
                   <Route path="/" element={<HomePage />} />
