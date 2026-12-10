@@ -47,6 +47,7 @@ builder.Services.AddScoped<IItemEventRepository, ItemEventRepository>();
 builder.Services.AddScoped<ILibraryRepository, LibraryRepository>();
 builder.Services.AddHouseholdAccess();
 builder.Services.AddBookProxy();
+builder.Services.Configure<BookApiKeys>(builder.Configuration.GetSection(BookApiKeys.SectionName));
 
 // Register Meilisearch
 var meiliUrl = builder.Configuration["Meilisearch:Url"] ?? "http://localhost:7700";
@@ -762,17 +763,7 @@ app.MapGet("/api/imports/batches/{batchId:guid}/errors", async (
 }).RequireAuthorization();
 
 // Accounts
-app.MapPost("/api/accounts", async (CreateAccountRequest request, IAccountRepository repo, CancellationToken ct) =>
-{
-    var account = new Account
-    {
-        DisplayName = request.DisplayName,
-        Email = request.Email
-    };
-
-    await repo.CreateAsync(account, ct);
-    return Results.Created($"/api/accounts/{account.Id.Value}", account);
-}).RequireAuthorization();
+// Accounts are created only by POST /api/auth/login, from the caller's own sign-in.
 
 app.MapGet("/api/accounts/{accountId:guid}", async (Guid accountId, IAccountRepository repo, CancellationToken ct) =>
 {
@@ -1096,6 +1087,15 @@ app.MapPost("/api/auth/login", async (
     if (!string.IsNullOrEmpty(email))
     {
         account = await accountRepo.GetByEmailAsync(email, ct);
+        if (account is not null && !AccountLinkRules.CanLinkByEmail(account.Auth0Sub, http.User))
+        {
+            // The address already belongs to an account. Only a verified email may claim an
+            // account that has never been signed in to; anything else could be a takeover.
+            return Results.Conflict(new
+            {
+                error = "An account already uses this email. Sign in the way you did before, or verify your email and try again."
+            });
+        }
         if (account is not null)
         {
             // Link the Auth0 sub to the existing account + update name
@@ -2496,7 +2496,6 @@ app.MapDelete("/api/items/{itemId:guid}/verify", async (
 app.Run();
 
 public sealed record CreateHouseholdRequest(string Name);
-public sealed record CreateAccountRequest(string DisplayName, string? Email);
 public sealed record CreateLocationRequest(string Name, string? Description, string? LocationType, int? SortOrder);
 public sealed record DefinedLocationResponse(Guid Id, Guid HouseholdId, string Name, string? Description, string? LocationType, int SortOrder, DateTimeOffset CreatedUtc);
 public sealed record LocationListItem(Guid Id, string Name);

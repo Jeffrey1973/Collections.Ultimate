@@ -7,8 +7,9 @@ namespace CollectionsUltimate.Api.Security;
 /// One membership check for every household-scoped API route. It runs after authentication,
 /// finds the household a request touches (directly from {householdId}, or through
 /// {libraryId}, {itemId} or {batchId}), and refuses the request with 403 unless the caller
-/// is a member with a high enough role. Routes under /api/accounts/{accountId} only work
-/// for the caller's own account.
+/// is a member with a high enough role. Book records ({workId}, {editionId}) belong to the
+/// households that have them on a shelf, and the caller needs the role in one of those.
+/// Routes under /api/accounts/{accountId} only work for the caller's own account.
 /// </summary>
 public sealed class HouseholdAccessMiddleware(RequestDelegate next)
 {
@@ -33,11 +34,14 @@ public sealed class HouseholdAccessMiddleware(RequestDelegate next)
         var libraryId = ReadGuid(values, "libraryId");
         var itemId = ReadGuid(values, "itemId");
         var batchId = ReadGuid(values, "batchId");
+        var workId = ReadGuid(values, "workId");
+        var editionId = ReadGuid(values, "editionId");
         var routeAccountId = ReadGuid(values, "accountId");
         var isAccountRoute = HouseholdAccessRules.Normalize(pattern)
             .StartsWith("/api/accounts/{accountId}", StringComparison.OrdinalIgnoreCase);
 
-        if (householdId is null && libraryId is null && itemId is null && batchId is null && !isAccountRoute)
+        if (householdId is null && libraryId is null && itemId is null && batchId is null
+            && workId is null && editionId is null && !isAccountRoute)
         {
             await next(context); // not household-scoped
             return;
@@ -59,40 +63,70 @@ public sealed class HouseholdAccessMiddleware(RequestDelegate next)
             return;
         }
 
-        if (householdId is null)
+        IReadOnlyList<Guid> households;
+        if (householdId is not null)
         {
+            households = [householdId.Value];
+        }
+        else if (libraryId is not null || itemId is not null || batchId is not null)
+        {
+            Guid? owner;
             if (libraryId is not null)
-                householdId = await lookup.GetLibraryHouseholdIdAsync(libraryId.Value, ct);
+                owner = await lookup.GetLibraryHouseholdIdAsync(libraryId.Value, ct);
             else if (itemId is not null)
-                householdId = await lookup.GetItemHouseholdIdAsync(itemId.Value, ct);
-            else if (batchId is not null)
-                householdId = await lookup.GetImportBatchHouseholdIdAsync(batchId.Value, ct);
+                owner = await lookup.GetItemHouseholdIdAsync(itemId.Value, ct);
+            else
+                owner = await lookup.GetImportBatchHouseholdIdAsync(batchId!.Value, ct);
 
-            if (householdId is null)
+            if (owner is null)
             {
-                // Missing library/item/batch (the endpoint answers 404), or an
-                // /api/accounts/{accountId} route that the self check above already allowed.
+                // Missing library/item/batch: the endpoint answers 404.
                 await next(context);
                 return;
             }
+            households = [owner.Value];
         }
-
-        var role = await lookup.GetRoleAsync(callerId.Value, householdId.Value, ct);
-        var required = HouseholdAccessRules.RequiredLevel(
-            context.Request.Method, pattern, callerId.Value, routeAccountId);
-
-        if (!HouseholdAccessRules.Allows(role, required))
+        else if (workId is not null || editionId is not null)
         {
-            var message = role is null
-                ? "You don't have access to this household."
-                : required == HouseholdAccessLevel.Owner
-                    ? "Only household owners can do this."
-                    : "ReadOnly members cannot modify data";
-            await Deny(context, message);
+            households = editionId is not null
+                ? await lookup.GetEditionHouseholdIdsAsync(editionId.Value, ct)
+                : await lookup.GetWorkHouseholdIdsAsync(workId!.Value, ct);
+
+            if (households.Count == 0)
+            {
+                // A book record on nobody's shelf (or none at all) is nobody's to read or change.
+                await Deny(context, "You don't have access to this book.");
+                return;
+            }
+        }
+        else
+        {
+            // An /api/accounts/{accountId} route that the self check above already allowed.
+            await next(context);
             return;
         }
 
-        await next(context);
+        var required = HouseholdAccessRules.RequiredLevel(
+            context.Request.Method, pattern, callerId.Value, routeAccountId);
+
+        string? bestRole = null;
+        foreach (var household in households)
+        {
+            var role = await lookup.GetRoleAsync(callerId.Value, household, ct);
+            if (HouseholdAccessRules.Allows(role, required))
+            {
+                await next(context);
+                return;
+            }
+            bestRole ??= role;
+        }
+
+        var message = bestRole is null
+            ? "You don't have access to this household."
+            : required == HouseholdAccessLevel.Owner
+                ? "Only household owners can do this."
+                : "ReadOnly members cannot modify data";
+        await Deny(context, message);
     }
 
     private static Guid? ReadGuid(RouteValueDictionary values, string key)

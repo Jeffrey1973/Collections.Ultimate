@@ -624,7 +624,6 @@ async function searchOpenLibraryMultiple(title: string, author?: string, limit: 
 // Search Google Books and return multiple results
 async function searchGoogleBooksMultiple(title: string, author?: string, limit: number = 40, publisher?: string, subject?: string): Promise<Array<{ isbn?: string; data: Partial<Book> }>> {
   try {
-    const API_KEY = import.meta.env.VITE_GOOGLE_BOOKS_API_KEY
     let query = title
     if (author) query += ` inauthor:${author}`
     if (publisher) query += ` inpublisher:${publisher}`
@@ -633,12 +632,12 @@ async function searchGoogleBooksMultiple(title: string, author?: string, limit: 
     const params = new URLSearchParams()
     params.append('q', query)
     params.append('maxResults', Math.min(limit, 40).toString())
-    if (API_KEY) params.append('key', API_KEY)
 
     const url = `https://www.googleapis.com/books/v1/volumes?${params}`
     console.log('🔍 Searching Google Books (multiple):', { title, author, limit })
 
-    const response = await fetch(url)
+    // Sent through our server, which adds the Google Books key.
+    const response = await fetchThroughProxy(url)
     if (!response.ok) return []
 
     const data = await response.json()
@@ -995,11 +994,11 @@ function getMissingFields(book: Partial<Book>): string[] {
 
 async function lookupFromGoogleBooks(isbn: string): Promise<Partial<Book> | null> {
   try {
-    const apiKey = import.meta.env.VITE_GOOGLE_BOOKS_API_KEY || ''
-    const url = `https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}${apiKey ? `&key=${apiKey}` : ''}`
+    const url = `https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}`
     console.log('Looking up ISBN from Google Books:', isbn)
     
-    const response = await fetch(url)
+    // Sent through our server, which adds the Google Books key.
+    const response = await fetchThroughProxy(url)
     console.log('Google Books response status:', response.status)
 
     if (response.status === 429) {
@@ -1254,21 +1253,11 @@ async function lookupFromOpenLibrary(isbn: string): Promise<Partial<Book> | null
 
 async function lookupFromISBNdb(isbn: string): Promise<Partial<Book> | null> {
   try {
-    const apiKey = import.meta.env.VITE_ISBNDB_API_KEY
-    
-    if (!apiKey) {
-      console.log('ISBNdb API key not configured, skipping...')
-      return null
-    }
-    
     console.log('Looking up ISBN from ISBNdb:', isbn)
     const url = `https://api2.isbndb.com/book/${isbn}`
     
-    const response = await fetch(url, {
-      headers: {
-        'Authorization': apiKey
-      }
-    })
+    // Sent through our server, which adds the ISBNdb key (and gets an error back if none is set).
+    const response = await fetchThroughProxy(url)
     
     console.log('ISBNdb response status:', response.status)
 
@@ -1552,15 +1541,9 @@ async function lookupFromBritishLibrary(isbn: string): Promise<Partial<Book> | n
 
 async function lookupFromLibraryThing(isbn: string): Promise<Partial<Book> | null> {
   try {
-    const apiKey = import.meta.env.VITE_LIBRARYTHING_API_KEY
-    
-    if (!apiKey) {
-      console.log('LibraryThing API key not configured, skipping...')
-      return null
-    }
-    
     console.log('Looking up ISBN from LibraryThing:', isbn)
-    const url = `https://www.librarything.com/services/rest/1.1/?method=librarything.ck.getwork&isbn=${isbn}&apikey=${apiKey}`
+    // Our server adds the LibraryThing key.
+    const url = `https://www.librarything.com/services/rest/1.1/?method=librarything.ck.getwork&isbn=${isbn}`
     
     const response = await fetchThroughProxy(url)
     console.log('LibraryThing response status:', response.status)
@@ -1829,14 +1812,7 @@ async function lookupFromCOPAC(isbn: string): Promise<Partial<Book> | null> {
 async function lookupFromTrove(isbn: string): Promise<Partial<Book> | null> {
   try {
     console.log('Looking up ISBN from Trove:', isbn)
-    const apiKey = import.meta.env.VITE_TROVE_API_KEY
-    
-    if (!apiKey) {
-      console.log('Trove API key not configured, skipping...')
-      return null
-    }
-
-    const url = `https://api.trove.nla.gov.au/v3/result?q=isbn:${isbn}&category=book&encoding=json&key=${apiKey}`
+    const url = `https://api.trove.nla.gov.au/v3/result?q=isbn:${isbn}&category=book&encoding=json`
     
     const response = await fetchThroughProxy(url)
     if (!response.ok) return null
@@ -1862,14 +1838,7 @@ async function lookupFromTrove(isbn: string): Promise<Partial<Book> | null> {
 async function lookupFromEuropeana(isbn: string): Promise<Partial<Book> | null> {
   try {
     console.log('Looking up ISBN from Europeana:', isbn)
-    const apiKey = import.meta.env.VITE_EUROPEANA_API_KEY
-    
-    if (!apiKey) {
-      console.log('Europeana API key not configured, skipping...')
-      return null
-    }
-
-    const url = `https://api.europeana.eu/record/v2/search.json?wskey=${apiKey}&query=isbn:${isbn}`
+    const url = `https://api.europeana.eu/record/v2/search.json?query=isbn:${isbn}`
     
     const response = await fetchThroughProxy(url)
     if (!response.ok) return null
@@ -1895,14 +1864,7 @@ async function lookupFromEuropeana(isbn: string): Promise<Partial<Book> | null> 
 async function lookupFromDPLA(isbn: string): Promise<Partial<Book> | null> {
   try {
     console.log('Looking up ISBN from DPLA:', isbn)
-    const apiKey = import.meta.env.VITE_DPLA_API_KEY
-    
-    if (!apiKey) {
-      console.log('DPLA API key not configured, skipping...')
-      return null
-    }
-
-    const url = `https://api.dp.la/v2/items?sourceResource.identifier=${isbn}&api_key=${apiKey}`
+    const url = `https://api.dp.la/v2/items?sourceResource.identifier=${isbn}`
     
     const response = await fetchThroughProxy(url)
     if (!response.ok) return null
@@ -2038,13 +2000,6 @@ async function lookupFromArXiv(isbn: string): Promise<Partial<Book> | null> {
 async function lookupFromNielsen(isbn: string): Promise<Partial<Book> | null> {
   try {
     console.log('Looking up ISBN from Nielsen BookData:', isbn)
-    const apiKey = import.meta.env.VITE_NIELSEN_API_KEY
-    
-    if (!apiKey) {
-      console.log('Nielsen BookData API key not configured (commercial service)')
-      return null
-    }
-
     // Commercial API, requires paid subscription
     console.log('Nielsen requires paid subscription')
     return null
@@ -2058,13 +2013,6 @@ async function lookupFromNielsen(isbn: string): Promise<Partial<Book> | null> {
 async function lookupFromBowker(isbn: string): Promise<Partial<Book> | null> {
   try {
     console.log('Looking up ISBN from Bowker:', isbn)
-    const apiKey = import.meta.env.VITE_BOWKER_API_KEY
-    
-    if (!apiKey) {
-      console.log('Bowker API key not configured (commercial service)')
-      return null
-    }
-
     // Commercial API, requires paid subscription
     console.log('Bowker requires paid subscription')
     return null
@@ -2078,13 +2026,6 @@ async function lookupFromBowker(isbn: string): Promise<Partial<Book> | null> {
 async function lookupFromIngram(isbn: string): Promise<Partial<Book> | null> {
   try {
     console.log('Looking up ISBN from Ingram:', isbn)
-    const apiKey = import.meta.env.VITE_INGRAM_API_KEY
-    
-    if (!apiKey) {
-      console.log('Ingram API key not configured (trade partner access only)')
-      return null
-    }
-
     // Requires trade partner relationship
     console.log('Ingram requires trade partner access')
     return null
@@ -2098,13 +2039,6 @@ async function lookupFromIngram(isbn: string): Promise<Partial<Book> | null> {
 async function lookupFromBakerTaylor(isbn: string): Promise<Partial<Book> | null> {
   try {
     console.log('Looking up ISBN from Baker & Taylor:', isbn)
-    const apiKey = import.meta.env.VITE_BAKER_TAYLOR_API_KEY
-    
-    if (!apiKey) {
-      console.log('Baker & Taylor API key not configured (trade partner access only)')
-      return null
-    }
-
     // Requires trade partner relationship
     console.log('Baker & Taylor requires trade partner access')
     return null

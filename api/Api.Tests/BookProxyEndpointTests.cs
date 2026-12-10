@@ -33,6 +33,11 @@ public class BookProxyEndpointTests : IAsyncLifetime
             .AddScheme<AuthenticationSchemeOptions, ProxyTestAuthHandler>(ProxyTestAuthHandler.Scheme, _ => { });
         builder.Services.AddAuthorization();
         builder.Services.AddBookProxy(o => o.PermitsPerMinute = Limit);
+        builder.Services.Configure<BookApiKeys>(k =>
+        {
+            k.Isbndb = "server-isbndb-key";
+            k.Trove = "server-trove-key";
+        });
         builder.Services.AddHttpClient(BookProxyEndpoints.HttpClientName)
             .ConfigurePrimaryHttpMessageHandler(() => _sites);
 
@@ -148,6 +153,36 @@ public class BookProxyEndpointTests : IAsyncLifetime
     {
         var response = await Get("https://archive.org/down");
         Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Server_adds_the_isbndb_key_as_a_header()
+    {
+        var response = await Get("https://api2.isbndb.com/ok", sub: "isbn-reader");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var sent = Assert.Single(_sites.Requests);
+        Assert.Equal("server-isbndb-key", string.Join("", sent.Headers.GetValues("Authorization")));
+    }
+
+    [Fact]
+    public async Task Server_key_replaces_any_key_in_the_address()
+    {
+        var response = await Get("https://api.trove.nla.gov.au/ok?q=isbn:123&key=from-browser", sub: "trove-reader");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var query = Assert.Single(_sites.Requests).RequestUri!.Query;
+        Assert.Contains("key=server-trove-key", query);
+        Assert.DoesNotContain("from-browser", query);
+        Assert.Contains("q=isbn", query);
+    }
+
+    [Fact]
+    public async Task Only_the_books_part_of_googleapis_is_reachable()
+    {
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await Get("https://www.googleapis.com/drive/v3/files", sub: "google-reader")).StatusCode);
+        Assert.Empty(_sites.Requests);
     }
 
     [Fact]

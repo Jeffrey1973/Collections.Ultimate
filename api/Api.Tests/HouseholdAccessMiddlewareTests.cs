@@ -32,6 +32,10 @@ public class HouseholdAccessMiddlewareTests : IAsyncLifetime
     private static readonly Guid Library = Guid.NewGuid();
     private static readonly Guid Item = Guid.NewGuid();
     private static readonly Guid Batch = Guid.NewGuid();
+    private static readonly Guid Work = Guid.NewGuid();         // on Household's shelf
+    private static readonly Guid Edition = Guid.NewGuid();      // on Household's shelf
+    private static readonly Guid SharedWork = Guid.NewGuid();   // on both households' shelves
+    private static readonly Guid OrphanWork = Guid.NewGuid();   // on nobody's shelf
 
     private WebApplication _app = null!;
     private HttpClient _client = null!;
@@ -50,6 +54,9 @@ public class HouseholdAccessMiddlewareTests : IAsyncLifetime
         lookup.Libraries[Library] = Household;
         lookup.Items[Item] = Household;
         lookup.Batches[Batch] = Household;
+        lookup.Works[Work] = [Household];
+        lookup.Works[SharedWork] = [Household, OtherHousehold];
+        lookup.Editions[Edition] = [Household];
 
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
         builder.WebHost.UseTestServer();
@@ -78,6 +85,10 @@ public class HouseholdAccessMiddlewareTests : IAsyncLifetime
             "/api/items/{itemId:guid}",
             "/api/imports/batches/{batchId:guid}",
             "/api/works/{workId:guid}",
+            "/api/works/{workId:guid}/editions",
+            "/api/editions/{editionId:guid}",
+            "/api/editions/{editionId:guid}/cover",
+            "/api/item-event-types",
         ];
         foreach (var p in patterns)
         {
@@ -207,8 +218,41 @@ public class HouseholdAccessMiddlewareTests : IAsyncLifetime
     [Fact]
     public async Task Routes_outside_households_are_unchanged()
     {
-        var response = await Send("GET", $"/api/works/{Guid.NewGuid()}", "outsider");
+        var response = await Send("GET", "/api/item-event-types", "outsider");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Book_records_are_only_for_households_that_hold_them()
+    {
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send("GET", $"/api/works/{Work}", "outsider")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send("POST", $"/api/works/{Work}/editions", "outsider")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send("POST", $"/api/editions/{Edition}/cover", "outsider")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send("DELETE", $"/api/editions/{Edition}/cover", "outsider")).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await Send("GET", $"/api/works/{Work}", "member")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Send("POST", $"/api/editions/{Edition}/cover", "member")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ReadOnly_member_can_read_but_not_change_book_records()
+    {
+        Assert.Equal(HttpStatusCode.OK, (await Send("GET", $"/api/editions/{Edition}", "viewer")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send("POST", $"/api/works/{Work}/editions", "viewer")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Book_on_two_households_shelves_is_open_to_both()
+    {
+        Assert.Equal(HttpStatusCode.OK, (await Send("GET", $"/api/works/{SharedWork}", "member")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Send("POST", $"/api/works/{SharedWork}/editions", "outsider")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Book_on_nobodys_shelf_is_refused()
+    {
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send("GET", $"/api/works/{OrphanWork}", "member")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send("POST", $"/api/works/{OrphanWork}/editions", "member")).StatusCode);
     }
 
     private sealed class FakeLookup : IHouseholdAccessLookup
@@ -218,6 +262,8 @@ public class HouseholdAccessMiddlewareTests : IAsyncLifetime
         public Dictionary<Guid, Guid> Libraries { get; } = new();
         public Dictionary<Guid, Guid> Items { get; } = new();
         public Dictionary<Guid, Guid> Batches { get; } = new();
+        public Dictionary<Guid, List<Guid>> Works { get; } = new();
+        public Dictionary<Guid, List<Guid>> Editions { get; } = new();
 
         public Task<Guid?> GetAccountIdAsync(string auth0Sub, CancellationToken ct)
             => Task.FromResult(Accounts.TryGetValue(auth0Sub, out var id) ? id : (Guid?)null);
@@ -233,6 +279,12 @@ public class HouseholdAccessMiddlewareTests : IAsyncLifetime
 
         public Task<Guid?> GetImportBatchHouseholdIdAsync(Guid batchId, CancellationToken ct)
             => Task.FromResult(Batches.TryGetValue(batchId, out var h) ? h : (Guid?)null);
+
+        public Task<IReadOnlyList<Guid>> GetWorkHouseholdIdsAsync(Guid workId, CancellationToken ct)
+            => Task.FromResult<IReadOnlyList<Guid>>(Works.TryGetValue(workId, out var h) ? h : []);
+
+        public Task<IReadOnlyList<Guid>> GetEditionHouseholdIdsAsync(Guid editionId, CancellationToken ct)
+            => Task.FromResult<IReadOnlyList<Guid>>(Editions.TryGetValue(editionId, out var h) ? h : []);
     }
 
     /// <summary>Signs a request in as the Auth0 subject given in the X-Test-Sub header.</summary>
