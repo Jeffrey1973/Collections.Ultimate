@@ -17,6 +17,8 @@ import AccountPage from './pages/AccountPage.tsx'
 import PrivacyPage from './pages/legal/PrivacyPage.tsx'
 import TermsPage from './pages/legal/TermsPage.tsx'
 import SupportPage from './pages/legal/SupportPage.tsx'
+import InvitePage from './pages/InvitePage.tsx'
+import PendingInviteRedirect from './components/PendingInviteRedirect.tsx'
 import { HouseholdProvider } from './context/HouseholdContext.tsx'
 import { LibraryProvider } from './context/LibraryContext.tsx'
 import { useAuth } from './context/AuthContext.tsx'
@@ -37,6 +39,7 @@ function AppContent() {
   return (
     <>
       <BrowserRouter>
+        <PendingInviteRedirect />
         <Routes>
           {/* Public route — login page (no Layout chrome) */}
           <Route path="/login" element={<LoginPage />} />
@@ -45,6 +48,9 @@ function AppContent() {
           <Route path="/privacy" element={<PrivacyPage />} />
           <Route path="/terms" element={<TermsPage />} />
           <Route path="/support" element={<SupportPage />} />
+
+          {/* Family invite link — opens signed out too, keeps the link through sign-in */}
+          <Route path="/invite/:token" element={<InvitePage />} />
 
           {/* Protected routes — require authentication when Auth0 is configured */}
           <Route path="*" element={

@@ -12,6 +12,8 @@ using CollectionsUltimate.Api.Security;
 using CollectionsUltimate.Api.Proxy;
 using CollectionsUltimate.Api.Accounts;
 using CollectionsUltimate.Api.Export;
+using CollectionsUltimate.Api.Households;
+using CollectionsUltimate.Api.Invites;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -51,6 +53,8 @@ builder.Services.AddHouseholdAccess();
 builder.Services.AddBookProxy();
 builder.Services.Configure<BookApiKeys>(builder.Configuration.GetSection(BookApiKeys.SectionName));
 builder.Services.AddAccountDeletion(builder.Configuration);
+builder.Services.AddHouseholdInvites();
+builder.Services.AddScoped<IHouseholdDeleteStore, HouseholdDeleteStore>();
 
 // Register Meilisearch
 var meiliUrl = builder.Configuration["Meilisearch:Url"] ?? "http://localhost:7700";
@@ -195,6 +199,9 @@ app.MapAccountDeletion();
 // ─── Export a household's books as CSV (see Export/LibraryExportEndpoints.cs) ──
 app.MapLibraryExport();
 
+// ─── Household invite links (see Invites/HouseholdInviteEndpoints.cs) ──────────
+app.MapHouseholdInvites();
+
 app.MapGet("/api/households", async (
     HttpContext http,
     IAccountRepository accountRepo,
@@ -259,14 +266,19 @@ app.MapPut("/api/households/{householdId:guid}", async (
 
 app.MapDelete("/api/households/{householdId:guid}", async (
     Guid householdId,
-    IHouseholdRepository repo,
-    IAccountHouseholdRepository accountHouseholdRepo,
+    IHouseholdDeleteStore deleter,
     CancellationToken ct) =>
 {
-    var id = new HouseholdId(householdId);
-    await accountHouseholdRepo.DeleteByHouseholdIdAsync(id, ct);
-    var deleted = await repo.DeleteAsync(id, ct);
-    return deleted ? Results.NoContent() : Results.NotFound();
+    // One transaction: a household that can't be deleted keeps its members.
+    return await deleter.DeleteIfEmptyAsync(householdId, ct) switch
+    {
+        HouseholdDeleteOutcome.Deleted => Results.NoContent(),
+        HouseholdDeleteOutcome.HasBooks => Results.Conflict(new
+        {
+            message = "This household still has books. Move or remove them first, then delete it."
+        }),
+        _ => Results.NotFound(),
+    };
 }).RequireAuthorization();
 
 // Normalized items search (household)
@@ -817,6 +829,7 @@ app.MapPost("/api/households/{householdId:guid}/members", async (
     AddMemberRequest request,
     IAccountRepository accountRepo,
     IAccountHouseholdRepository ahRepo,
+    ILibraryRepository libraryRepo,
     CancellationToken ct) =>
 {
     var account = await accountRepo.GetByEmailAsync(request.Email, ct);
@@ -825,6 +838,9 @@ app.MapPost("/api/households/{householdId:guid}/members", async (
 
     var role = request.Role ?? "Member";
     await ahRepo.AddAsync(account.Id, new HouseholdId(householdId), role, ct);
+    // Libraries are only listed for their members, so a new household member needs to be in them too.
+    foreach (var library in await libraryRepo.ListByHouseholdAsync(new HouseholdId(householdId), ct))
+        await libraryRepo.AddMemberAsync(library.Id, account.Id, role, ct);
     return Results.Ok(new { accountId = account.Id.Value, displayName = account.DisplayName, firstName = account.FirstName, lastName = account.LastName, email = account.Email, role });
 }).RequireAuthorization();
 

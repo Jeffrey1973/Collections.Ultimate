@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useHousehold } from '../context/HouseholdContext'
 import { authFetch } from '../api/backend'
+import InviteLinkPanel from '../components/InviteLinkPanel'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -100,6 +101,7 @@ async function apiUpdateLocation(householdId: string, locationId: string, data: 
 }
 
 async function apiDeleteHousehold(householdId: string): Promise<void> {
+  let refusal: string | null = null
   // Try calling the real API first
   try {
     const response = await authFetch(`${API_BASE_URL}/api/households/${householdId}`, {
@@ -108,9 +110,12 @@ async function apiDeleteHousehold(householdId: string): Promise<void> {
     if (response.ok) return
     // If 404, it may not exist on the server — that's ok
     if (response.status === 404) return
+    const body = await response.json().catch(() => null)
+    refusal = body?.message ?? 'The household could not be deleted. Please try again.'
   } catch {
     // API not available — just continue
   }
+  if (refusal) throw new Error(refusal)
   localStorage.removeItem(`household_detail_${householdId}`)
 }
 
@@ -729,9 +734,9 @@ function AddMemberForm({
 
   return (
     <Modal onClose={onCancel}>
-      <div style={styles.formTitle}>Invite Member</div>
+      <div style={styles.formTitle}>Add by email</div>
       <p style={{ color: '#64748b', fontSize: '0.875rem', marginBottom: '1rem' }}>
-        Enter the email address of an existing account to add them to this household.
+        Enter the email address of someone who already has an account. If they don't have one yet, use an invite link instead.
       </p>
 
       {error && (
@@ -938,7 +943,13 @@ export default function HouseholdManagementPage() {
 
   async function handleDeleteHousehold() {
     if (!deleteTarget || deleteTarget.type !== 'household') return
-    await apiDeleteHousehold(deleteTarget.id)
+    try {
+      await apiDeleteHousehold(deleteTarget.id)
+    } catch (err) {
+      setDeleteTarget(null)
+      window.alert(err instanceof Error ? err.message : String(err))
+      return
+    }
     await refreshHouseholds()
     setDeleteTarget(null)
   }
@@ -1461,7 +1472,7 @@ export default function HouseholdManagementPage() {
                     setShowMemberForm(true)
                   }}
                 >
-                  + Invite Member
+                  + Add by email
                 </button>
               </div>
 
@@ -1469,6 +1480,10 @@ export default function HouseholdManagementPage() {
                 Manage who has access to this household's library. Members can be assigned roles:
                 <strong> Owner</strong> (full control), <strong>Member</strong> (add/edit books), or <strong>ReadOnly</strong> (browse only).
               </p>
+
+              {selectedHousehold.role === 'Owner' && (
+                <InviteLinkPanel key={selectedHousehold.id} householdId={selectedHousehold.id} />
+              )}
 
               {memberError && (
                 <div style={{
@@ -1491,7 +1506,7 @@ export default function HouseholdManagementPage() {
                   <div style={styles.emptyIcon}>👤</div>
                   <p>No members yet.</p>
                   <p style={{ fontSize: '0.875rem' }}>
-                    Invite people by their account email to give them access to this household.
+                    Send an invite link, or add someone who already has an account by their email.
                   </p>
                 </div>
               ) : (
