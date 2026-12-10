@@ -14,6 +14,9 @@ import ImportBooksPage from './pages/ImportBooksPage.tsx'
 import DuplicateReviewPage from './pages/DuplicateReviewPage.tsx'
 import BatchEnrichmentPage from './pages/BatchEnrichmentPage.tsx'
 import AccountPage from './pages/AccountPage.tsx'
+import PrivacyPage from './pages/legal/PrivacyPage.tsx'
+import TermsPage from './pages/legal/TermsPage.tsx'
+import SupportPage from './pages/legal/SupportPage.tsx'
 import { HouseholdProvider } from './context/HouseholdContext.tsx'
 import { LibraryProvider } from './context/LibraryContext.tsx'
 import { useAuth } from './context/AuthContext.tsx'
@@ -35,6 +38,11 @@ function AppContent() {
         <Routes>
           {/* Public route — login page (no Layout chrome) */}
           <Route path="/login" element={<LoginPage />} />
+
+          {/* Public pages — must open without signing in (App Store needs these links) */}
+          <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="/terms" element={<TermsPage />} />
+          <Route path="/support" element={<SupportPage />} />
 
           {/* Protected routes — require authentication when Auth0 is configured */}
           <Route path="*" element={

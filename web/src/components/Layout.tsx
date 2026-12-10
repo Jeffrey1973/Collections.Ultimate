@@ -4,6 +4,7 @@ import HouseholdSelector from './HouseholdSelector.tsx'
 import LibrarySelector from './LibrarySelector.tsx'
 import UserMenu from './UserMenu.tsx'
 import { useHousehold } from '../context/HouseholdContext'
+import { LegalLinks } from '../pages/legal/LegalLayout'
 
 interface LayoutProps {
   children: ReactNode
@@ -55,6 +56,7 @@ function Layout({ children }: LayoutProps) {
         fontSize: '0.75rem',
       }}>
         Collections Ultimate © 2026
+        <LegalLinks />
       </footer>
     </div>
   )
