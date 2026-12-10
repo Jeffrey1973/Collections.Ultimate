@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useAuth } from '../context/AuthContext'
-import { deleteMyAccount } from '../api/backend'
+import { deleteMyAccount, downloadLibraryCsv } from '../api/backend'
+import { useHousehold } from '../context/HouseholdContext'
 
 /** Account details and the permanent "Delete my account" action. */
 export default function AccountPage() {
@@ -9,6 +10,22 @@ export default function AccountPage() {
   const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [signInLeft, setSignInLeft] = useState(false)
+  const { selectedHousehold } = useHousehold()
+  const [downloading, setDownloading] = useState(false)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
+
+  async function handleDownload() {
+    if (!selectedHousehold || downloading) return
+    setDownloading(true)
+    setDownloadError(null)
+    try {
+      await downloadLibraryCsv(selectedHousehold.id)
+    } catch (err) {
+      setDownloadError(err instanceof Error ? err.message : 'Your library could not be downloaded. Please try again.')
+    } finally {
+      setDownloading(false)
+    }
+  }
 
   const canDelete = confirmText.trim() === 'DELETE' && !deleting
 
@@ -72,6 +89,36 @@ export default function AccountPage() {
           {user.email && <div style={{ color: '#64748b', marginTop: 4 }}>{user.email}</div>}
         </section>
       )}
+
+      <section style={{
+        border: '1px solid #e2e8f0',
+        borderRadius: 10,
+        padding: 20,
+        marginBottom: 24,
+      }}>
+        <h2 style={{ fontSize: '1.1rem', marginTop: 0 }}>Download my library</h2>
+        <p style={{ color: '#374151', lineHeight: 1.5 }}>
+          Get every book in {selectedHousehold ? <strong>{selectedHousehold.name}</strong> : 'your household'} as
+          a spreadsheet file (CSV), with authors, ISBNs, tags, locations, reading status and notes. It opens in
+          Excel, Numbers or Google Sheets.
+        </p>
+        {downloadError && <div role="alert" style={{ color: '#b91c1c', marginBottom: 12 }}>{downloadError}</div>}
+        <button
+          onClick={handleDownload}
+          disabled={!selectedHousehold || downloading}
+          style={{
+            background: !selectedHousehold || downloading ? '#94a3b8' : '#1e293b',
+            color: 'white',
+            border: 'none',
+            borderRadius: 6,
+            padding: '10px 18px',
+            fontSize: '0.95rem',
+            cursor: !selectedHousehold || downloading ? 'not-allowed' : 'pointer',
+          }}
+        >
+          {downloading ? 'Preparing…' : 'Download CSV'}
+        </button>
+      </section>
 
       <section style={{
         border: '1px solid #fecaca',

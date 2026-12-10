@@ -2217,3 +2217,25 @@ export async function deleteMyAccount(): Promise<DeleteAccountResult> {
   if (!resp.ok) throw new Error('Your account could not be deleted. Please try again.')
   return resp.json()
 }
+
+/**
+ * Downloads every book in a household as a CSV file (opens in Excel, Numbers or Google Sheets).
+ */
+export async function downloadLibraryCsv(householdId: string): Promise<void> {
+  const resp = await authFetch(`${API_BASE_URL}/api/households/${householdId}/export.csv`)
+  if (!resp.ok) throw new Error('Your library could not be downloaded. Please try again.')
+
+  const blob = await resp.blob()
+  const disposition = resp.headers.get('Content-Disposition') ?? ''
+  const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition)
+  const fileName = match ? decodeURIComponent(match[1]) : 'collections-ultimate.csv'
+
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}

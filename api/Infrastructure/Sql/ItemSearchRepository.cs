@@ -205,7 +205,8 @@ public sealed class ItemSearchRepository : IItemSearchRepository
                           and sh.NormalizedText = @SubjectNorm
                  )
               )
-            order by coalesce(i.AcquiredOn, cast(i.CreatedUtc as date)) desc, i.Title
+            -- i.Id and s.Id make the order unique, so paging never repeats or skips a row.
+            order by coalesce(i.AcquiredOn, cast(i.CreatedUtc as date)) desc, i.Title, i.Id, s.Id
             offset @Skip rows fetch next @Take rows only;
             """;
 

@@ -11,6 +11,7 @@ using Meilisearch;
 using CollectionsUltimate.Api.Security;
 using CollectionsUltimate.Api.Proxy;
 using CollectionsUltimate.Api.Accounts;
+using CollectionsUltimate.Api.Export;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -190,6 +191,9 @@ app.MapBookProxy();
 
 // ─── Delete my account (see Accounts/AccountDeletionEndpoints.cs) ─────────────
 app.MapAccountDeletion();
+
+// ─── Export a household's books as CSV (see Export/LibraryExportEndpoints.cs) ──
+app.MapLibraryExport();
 
 app.MapGet("/api/households", async (
     HttpContext http,

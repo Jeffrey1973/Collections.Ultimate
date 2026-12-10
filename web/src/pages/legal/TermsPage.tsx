@@ -25,7 +25,7 @@ export default function TermsPage() {
       <h2>Acceptable use</h2>
       <p>
         Do not use {APP_NAME} to break the law, to access other people's households or accounts without
-        permission, to overload or attack the service, or to copy book data from it in bulk.
+        permission, to overload or attack the service, or to copy book data from it in bulk. Downloading your own library is always fine.
       </p>
 
       <h2>Book information</h2>
