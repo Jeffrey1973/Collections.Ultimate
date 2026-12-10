@@ -9,6 +9,7 @@ using CollectionsUltimate.Infrastructure.Storage;
 using CollectionsUltimate.Infrastructure.Search;
 using Meilisearch;
 using CollectionsUltimate.Api.Security;
+using CollectionsUltimate.Api.Proxy;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -45,6 +46,7 @@ builder.Services.AddScoped<ITagRepository, TagRepository>();
 builder.Services.AddScoped<IItemEventRepository, ItemEventRepository>();
 builder.Services.AddScoped<ILibraryRepository, LibraryRepository>();
 builder.Services.AddHouseholdAccess();
+builder.Services.AddBookProxy();
 
 // Register Meilisearch
 var meiliUrl = builder.Configuration["Meilisearch:Url"] ?? "http://localhost:7700";
@@ -178,72 +180,10 @@ app.MapGet("/health", async (IMeilisearchService meili, CancellationToken ct) =>
     });
 });
 
-// ─── CORS proxy for external book APIs ──────────────────────────────────────
-// Replaces the standalone Node.js proxy server in production.
-// Allows the SPA to call Google Books, ISBNdb, Open Library, etc. without
-// running into browser CORS restrictions.
-
-app.MapGet("/proxy", async (HttpContext ctx, CancellationToken ct) =>
-{
-    var targetUrl = ctx.Request.Query["url"].FirstOrDefault();
-    if (string.IsNullOrWhiteSpace(targetUrl))
-        return Results.BadRequest(new { error = "Missing url parameter" });
-
-    // Allowlist: only proxy known book API domains
-    var allowed = new[] {
-        "googleapis.com", "openlibrary.org", "isbndb.com",
-        "librarything.com", "worldcat.org", "loc.gov",
-        "trove.nla.gov.au", "europeana.eu", "dp.la",
-        "inventaire.io", "archive.org"
-    };
-    if (!Uri.TryCreate(targetUrl, UriKind.Absolute, out var uri)
-        || !allowed.Any(d => uri.Host.EndsWith(d, StringComparison.OrdinalIgnoreCase)))
-        return Results.BadRequest(new { error = "URL not in allowlist" });
-
-    using var httpClient = new HttpClient();
-    httpClient.Timeout = TimeSpan.FromSeconds(15);
-
-    var apiKey = ctx.Request.Query["apiKey"].FirstOrDefault();
-    if (!string.IsNullOrEmpty(apiKey))
-        httpClient.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", apiKey);
-
-    var response = await httpClient.GetAsync(targetUrl, ct);
-    var content = await response.Content.ReadAsStringAsync(ct);
-    var contentType = response.Content.Headers.ContentType?.MediaType ?? "application/json";
-
-    return Results.Content(content, contentType, System.Text.Encoding.UTF8, (int)response.StatusCode);
-});
-
-app.MapPost("/proxy", async (HttpContext ctx, CancellationToken ct) =>
-{
-    var targetUrl = ctx.Request.Query["url"].FirstOrDefault();
-    if (string.IsNullOrWhiteSpace(targetUrl))
-        return Results.BadRequest(new { error = "Missing url parameter" });
-
-    var allowed = new[] {
-        "googleapis.com", "openlibrary.org", "isbndb.com",
-        "librarything.com", "worldcat.org", "loc.gov",
-        "trove.nla.gov.au", "europeana.eu", "dp.la",
-        "inventaire.io", "archive.org"
-    };
-    if (!Uri.TryCreate(targetUrl, UriKind.Absolute, out var uri)
-        || !allowed.Any(d => uri.Host.EndsWith(d, StringComparison.OrdinalIgnoreCase)))
-        return Results.BadRequest(new { error = "URL not in allowlist" });
-
-    using var httpClient = new HttpClient();
-    httpClient.Timeout = TimeSpan.FromSeconds(15);
-
-    using var reader = new StreamReader(ctx.Request.Body);
-    var body = await reader.ReadToEndAsync(ct);
-    var reqContent = new StringContent(body, System.Text.Encoding.UTF8,
-        ctx.Request.ContentType ?? "application/json");
-
-    var response = await httpClient.PostAsync(targetUrl, reqContent, ct);
-    var content = await response.Content.ReadAsStringAsync(ct);
-    var contentType = response.Content.Headers.ContentType?.MediaType ?? "application/json";
-
-    return Results.Content(content, contentType, System.Text.Encoding.UTF8, (int)response.StatusCode);
-});
+// ─── Book-lookup proxy ──────────────────────────────────────────────────────
+// Lets the web app reach book sites that block browser requests (CORS).
+// Signed-in users only, exact allowed hosts, per-user rate limit (see Proxy/BookProxyEndpoints.cs).
+app.MapBookProxy();
 
 app.MapGet("/api/households", async (
     HttpContext http,
