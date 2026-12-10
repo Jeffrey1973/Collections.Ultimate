@@ -58,10 +58,20 @@ public static class BookProxyEndpoints
                 client.Timeout = o.Timeout;
                 client.MaxResponseContentBufferSize = o.MaxResponseBytes;
             })
-            // Redirects are followed by hand below, so they can't leave the allowed hosts.
-            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+            .ConfigurePrimaryHttpMessageHandler(() => CreatePrimaryHandler());
         return services;
     }
+
+    /// <summary>
+    /// The pooled handler every proxied request shares. Redirects are followed by hand below,
+    /// so they can't leave the allowed hosts, and cookies are off so one user's upstream
+    /// session is never sent with another user's request.
+    /// </summary>
+    public static HttpClientHandler CreatePrimaryHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false
+    };
 
     /// <summary>
     /// GET /proxy?url=... — lets the web app reach book sites that block browser requests.
@@ -86,13 +96,6 @@ public static class BookProxyEndpoints
             var user = ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)
                     ?? ctx.User.FindFirstValue("sub")
                     ?? "unknown";
-            using var lease = await limiter.Limiter.AcquireAsync(user, 1, ct);
-            if (!lease.IsAcquired)
-            {
-                if (lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
-                    ctx.Response.Headers.RetryAfter = ((int)Math.Ceiling(retryAfter.TotalSeconds)).ToString();
-                return Results.Json(new { error = "Too many lookups. Try again in a minute." }, statusCode: 429);
-            }
 
             var client = clients.CreateClient(HttpClientName);
             try
@@ -100,6 +103,15 @@ public static class BookProxyEndpoints
                 var current = uri!;
                 for (var hop = 0; ; hop++)
                 {
+                    // Every outbound request, redirects included, uses one of the user's permits.
+                    using var lease = await limiter.Limiter.AcquireAsync(user, 1, ct);
+                    if (!lease.IsAcquired)
+                    {
+                        if (lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+                            ctx.Response.Headers.RetryAfter = ((int)Math.Ceiling(retryAfter.TotalSeconds)).ToString();
+                        return Results.Json(new { error = "Too many lookups. Try again in a minute." }, statusCode: 429);
+                    }
+
                     using var response = await client.GetAsync(current, ct);
                     var status = (int)response.StatusCode;
 
