@@ -118,6 +118,23 @@ public class BookProxyEndpointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Each_redirect_hop_uses_a_permit()
+    {
+        // redirect-in makes two outbound requests, so it uses two of the three permits.
+        Assert.Equal(HttpStatusCode.OK, (await Get("https://www.loc.gov/redirect-in", sub: "hopper")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Get("https://www.loc.gov/ok", sub: "hopper")).StatusCode);
+        Assert.Equal((HttpStatusCode)429, (await Get("https://www.loc.gov/ok", sub: "hopper")).StatusCode);
+    }
+
+    [Fact]
+    public void Pooled_handler_shares_no_cookies_and_follows_no_redirects()
+    {
+        using var handler = BookProxyEndpoints.CreatePrimaryHandler();
+        Assert.False(handler.UseCookies);
+        Assert.False(handler.AllowAutoRedirect);
+    }
+
+    [Fact]
     public async Task Refused_hosts_do_not_use_up_the_limit()
     {
         for (var i = 0; i < Limit + 2; i++)
