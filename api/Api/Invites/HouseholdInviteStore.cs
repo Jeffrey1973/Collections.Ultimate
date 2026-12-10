@@ -127,7 +127,10 @@ public sealed class HouseholdInviteStore(SqlConnectionFactory db) : IHouseholdIn
 
         if @InviteId is null or @HouseholdId is null
             set @Outcome = 'NotFound';
-        else if exists (select 1 from dbo.AccountHousehold where AccountId = @AccountId and HouseholdId = @HouseholdId)
+        -- Also lock the membership key, so two different links opened at once by the same person
+        -- can't both pass this check.
+        else if exists (select 1 from dbo.AccountHousehold with (updlock, holdlock)
+                        where AccountId = @AccountId and HouseholdId = @HouseholdId)
             set @Outcome = 'AlreadyMember';   -- leave the link unused for whoever it was meant for
         else if @AcceptedUtc is not null
             set @Outcome = 'Used';

@@ -101,6 +101,7 @@ async function apiUpdateLocation(householdId: string, locationId: string, data: 
 }
 
 async function apiDeleteHousehold(householdId: string): Promise<void> {
+  let refusal: string | null = null
   // Try calling the real API first
   try {
     const response = await authFetch(`${API_BASE_URL}/api/households/${householdId}`, {
@@ -109,9 +110,12 @@ async function apiDeleteHousehold(householdId: string): Promise<void> {
     if (response.ok) return
     // If 404, it may not exist on the server — that's ok
     if (response.status === 404) return
+    const body = await response.json().catch(() => null)
+    refusal = body?.message ?? 'The household could not be deleted. Please try again.'
   } catch {
     // API not available — just continue
   }
+  if (refusal) throw new Error(refusal)
   localStorage.removeItem(`household_detail_${householdId}`)
 }
 
@@ -939,7 +943,13 @@ export default function HouseholdManagementPage() {
 
   async function handleDeleteHousehold() {
     if (!deleteTarget || deleteTarget.type !== 'household') return
-    await apiDeleteHousehold(deleteTarget.id)
+    try {
+      await apiDeleteHousehold(deleteTarget.id)
+    } catch (err) {
+      setDeleteTarget(null)
+      window.alert(err instanceof Error ? err.message : String(err))
+      return
+    }
     await refreshHouseholds()
     setDeleteTarget(null)
   }
@@ -1472,7 +1482,7 @@ export default function HouseholdManagementPage() {
               </p>
 
               {selectedHousehold.role === 'Owner' && (
-                <InviteLinkPanel householdId={selectedHousehold.id} />
+                <InviteLinkPanel key={selectedHousehold.id} householdId={selectedHousehold.id} />
               )}
 
               {memberError && (

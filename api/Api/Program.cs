@@ -12,6 +12,7 @@ using CollectionsUltimate.Api.Security;
 using CollectionsUltimate.Api.Proxy;
 using CollectionsUltimate.Api.Accounts;
 using CollectionsUltimate.Api.Export;
+using CollectionsUltimate.Api.Households;
 using CollectionsUltimate.Api.Invites;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -53,6 +54,7 @@ builder.Services.AddBookProxy();
 builder.Services.Configure<BookApiKeys>(builder.Configuration.GetSection(BookApiKeys.SectionName));
 builder.Services.AddAccountDeletion(builder.Configuration);
 builder.Services.AddHouseholdInvites();
+builder.Services.AddScoped<IHouseholdDeleteStore, HouseholdDeleteStore>();
 
 // Register Meilisearch
 var meiliUrl = builder.Configuration["Meilisearch:Url"] ?? "http://localhost:7700";
@@ -264,14 +266,19 @@ app.MapPut("/api/households/{householdId:guid}", async (
 
 app.MapDelete("/api/households/{householdId:guid}", async (
     Guid householdId,
-    IHouseholdRepository repo,
-    IAccountHouseholdRepository accountHouseholdRepo,
+    IHouseholdDeleteStore deleter,
     CancellationToken ct) =>
 {
-    var id = new HouseholdId(householdId);
-    await accountHouseholdRepo.DeleteByHouseholdIdAsync(id, ct);
-    var deleted = await repo.DeleteAsync(id, ct);
-    return deleted ? Results.NoContent() : Results.NotFound();
+    // One transaction: a household that can't be deleted keeps its members.
+    return await deleter.DeleteIfEmptyAsync(householdId, ct) switch
+    {
+        HouseholdDeleteOutcome.Deleted => Results.NoContent(),
+        HouseholdDeleteOutcome.HasBooks => Results.Conflict(new
+        {
+            message = "This household still has books. Move or remove them first, then delete it."
+        }),
+        _ => Results.NotFound(),
+    };
 }).RequireAuthorization();
 
 // Normalized items search (household)
