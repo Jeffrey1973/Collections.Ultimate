@@ -33,7 +33,10 @@ export default function SupportPage() {
       </p>
 
       <h3>Can I get a copy of my data?</h3>
-      <p>Yes. Contact us and we will send you a copy of your library.</p>
+      <p>
+        Yes. Open the menu with your name, choose Account, then Download my library. You get a spreadsheet
+        file (CSV) with every book in your household, which opens in Excel, Numbers or Google Sheets.
+      </p>
     </LegalLayout>
   )
 }

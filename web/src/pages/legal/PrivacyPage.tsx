@@ -56,7 +56,8 @@ export default function PrivacyPage() {
 
       <h2>Keeping and deleting your information</h2>
       <p>
-        We keep your information while your account exists. You can delete your account at any time from
+        We keep your information while your account exists. You can download a copy of your books as a
+        spreadsheet file (CSV) from the <Link to="/account">Account page</Link> at any time. You can delete your account at any time from
         the <Link to="/account">Account page</Link> (open the menu with your name, then Account). Deleting it
         removes your account and every household where you are the only member, with all its books, and
         deletes the cover photos uploaded to those books. In a household you share with others, the books stay
@@ -69,8 +70,7 @@ export default function PrivacyPage() {
       </p>
       <p>
         Backups made before you deleted your account are not changed. They are deleted as they expire:
-        copies on our own server within about 15 days, and encrypted off-site copies at the end of our
-        backup retention period.
+        copies on our own server within about 15 days, and encrypted off-site copies within 5 years.
       </p>
 
       <h2>Children</h2>
