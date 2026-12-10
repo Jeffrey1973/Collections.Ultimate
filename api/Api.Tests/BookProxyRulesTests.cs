@@ -113,6 +113,22 @@ public class BookProxyRulesTests
         Assert.DoesNotContain("a%2Bb%2Fc", cleaned);
     }
 
+    [Theory]
+    [InlineData("""{"apikey":"a+b\/c"}""")]                 // JSON escapes the slash
+    [InlineData("""{"apikey":"\u0061\u002Bb/c","n":[1,"x a+b/c"]}""")]  // unicode escapes, nested
+    public void Json_escaped_key_is_removed(string body)
+    {
+        var cleaned = BookProxyRules.RedactServerKey(
+            body, new Uri("https://api.europeana.eu/x"), new BookApiKeys { Europeana = "a+b/c" });
+
+        var parsed = System.Text.Json.Nodes.JsonNode.Parse(cleaned)!;
+        Assert.DoesNotContain("a+b/c", parsed.ToJsonString(new System.Text.Json.JsonSerializerOptions
+        {
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        }));
+        Assert.Equal("", (string?)parsed["apikey"]);
+    }
+
     [Fact]
     public void Responses_from_sites_without_keys_are_unchanged()
     {

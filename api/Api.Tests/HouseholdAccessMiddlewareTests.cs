@@ -276,6 +276,17 @@ public class HouseholdAccessMiddlewareTests : IAsyncLifetime
             (await Send("POST", $"/api/households/{Household}/works/{Work}/tags", "viewer")).StatusCode);
     }
 
+    [Fact]
+    public async Task Outsider_gets_the_same_answer_whether_or_not_the_household_holds_the_book()
+    {
+        var held = await Send("POST", $"/api/households/{Household}/works/{Work}/tags", "outsider");
+        var notHeld = await Send("POST", $"/api/households/{Household}/works/{OrphanWork}/tags", "outsider");
+
+        Assert.Equal(HttpStatusCode.Forbidden, held.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, notHeld.StatusCode);
+        Assert.Equal(await held.Content.ReadAsStringAsync(), await notHeld.Content.ReadAsStringAsync());
+    }
+
     private sealed class FakeLookup : IHouseholdAccessLookup
     {
         public Dictionary<string, Guid> Accounts { get; } = new();

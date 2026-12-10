@@ -55,6 +55,7 @@ builder.Services.Configure<BookApiKeys>(builder.Configuration.GetSection(BookApi
 builder.Services.AddAccountDeletion(builder.Configuration);
 builder.Services.AddHouseholdInvites();
 builder.Services.AddScoped<IHouseholdDeleteStore, HouseholdDeleteStore>();
+builder.Services.AddScoped<WorkAttachLock>();
 
 // Register Meilisearch
 var meiliUrl = builder.Configuration["Meilisearch:Url"] ?? "http://localhost:7700";
@@ -1303,6 +1304,7 @@ app.MapPost("/api/households/{householdId:guid}/items", async (
     ILibraryRepository libraryRepo,
     IEditionRepository editionRepo,
     IHouseholdAccessLookup accessLookup,
+    WorkAttachLock attachLock,
     CancellationToken ct) =>
 {
     var denied = await EnforceWriteAccessAsync(http, accountRepo, ahRepo, householdId, ct);
@@ -1312,6 +1314,10 @@ app.MapPost("/api/households/{householdId:guid}/items", async (
     var callerSub = http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? http.User.FindFirstValue("sub");
     var callerId = await accessLookup.GetAccountIdAsync(callerSub!, ct);
     if (callerId is null) return Results.Unauthorized();
+    // Held until the item is saved, so a second household linking the same book re-checks after us.
+    await using var heldLock = await attachLock.AcquireAsync(request.WorkId, TimeSpan.FromSeconds(10), ct);
+    if (heldLock is null)
+        return Results.Json(new { error = "Someone else is adding this book right now. Try again." }, statusCode: 503);
     Guid? editionWorkId = request.EditionId is null
         ? null
         : (await editionRepo.GetByIdAsync(new EditionId(request.EditionId.Value), ct))?.WorkId.Value;
