@@ -54,6 +54,8 @@ services:
       Meilisearch__MasterKey: "${MEILI_MASTER_KEY}"
       Auth0__Domain: "${AUTH0_DOMAIN}"
       Auth0__Audience: "${AUTH0_AUDIENCE}"
+      Auth0Management__ClientId: "${AUTH0_MGMT_CLIENT_ID:-}"
+      Auth0Management__ClientSecret: "${AUTH0_MGMT_CLIENT_SECRET:-}"
       Cors__AllowedOrigins__0: "https://${DOMAIN}"
       Cors__AllowedOrigins__1: "http://${DOMAIN}"
       # Book site keys stay on the server; the /proxy endpoint adds them.

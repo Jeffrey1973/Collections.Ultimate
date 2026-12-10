@@ -2194,3 +2194,26 @@ export async function removeLibraryMember(
   })
   if (!resp.ok) throw new Error('Failed to remove library member')
 }
+
+// ─── Delete my account ──────────────────────────────────────────────────────
+
+export interface DeleteAccountResult {
+  deleted: boolean
+  householdsDeleted: number
+  booksDeleted: number
+  signInRemoved: boolean
+}
+
+/**
+ * Permanently deletes the signed-in person's account, their books and covers,
+ * households where they are the only member, and their sign-in.
+ */
+export async function deleteMyAccount(): Promise<DeleteAccountResult> {
+  const resp = await authFetch(`${API_BASE_URL}/api/me/delete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirmation: 'DELETE' }),
+  })
+  if (!resp.ok) throw new Error('Your account could not be deleted. Please try again.')
+  return resp.json()
+}

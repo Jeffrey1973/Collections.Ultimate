@@ -10,6 +10,7 @@ using CollectionsUltimate.Infrastructure.Search;
 using Meilisearch;
 using CollectionsUltimate.Api.Security;
 using CollectionsUltimate.Api.Proxy;
+using CollectionsUltimate.Api.Accounts;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -48,6 +49,7 @@ builder.Services.AddScoped<ILibraryRepository, LibraryRepository>();
 builder.Services.AddHouseholdAccess();
 builder.Services.AddBookProxy();
 builder.Services.Configure<BookApiKeys>(builder.Configuration.GetSection(BookApiKeys.SectionName));
+builder.Services.AddAccountDeletion(builder.Configuration);
 
 // Register Meilisearch
 var meiliUrl = builder.Configuration["Meilisearch:Url"] ?? "http://localhost:7700";
@@ -185,6 +187,9 @@ app.MapGet("/health", async (IMeilisearchService meili, CancellationToken ct) =>
 // Lets the web app reach book sites that block browser requests (CORS).
 // Signed-in users only, exact allowed hosts, per-user rate limit (see Proxy/BookProxyEndpoints.cs).
 app.MapBookProxy();
+
+// ─── Delete my account (see Accounts/AccountDeletionEndpoints.cs) ─────────────
+app.MapAccountDeletion();
 
 app.MapGet("/api/households", async (
     HttpContext http,
