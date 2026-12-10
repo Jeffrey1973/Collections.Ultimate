@@ -20,4 +20,13 @@ public interface IHouseholdAccessLookup
 
     /// <summary>The household an import batch belongs to, or null when it doesn't exist.</summary>
     Task<Guid?> GetImportBatchHouseholdIdAsync(Guid batchId, CancellationToken ct);
+
+    /// <summary>
+    /// The households with a library item of this work. Book records have no household of their
+    /// own, so they belong to the households whose shelves hold them. Empty when none do.
+    /// </summary>
+    Task<IReadOnlyList<Guid>> GetWorkHouseholdIdsAsync(Guid workId, CancellationToken ct);
+
+    /// <summary>The households with a library item of this edition, or of its work. Empty when none do.</summary>
+    Task<IReadOnlyList<Guid>> GetEditionHouseholdIdsAsync(Guid editionId, CancellationToken ct);
 }

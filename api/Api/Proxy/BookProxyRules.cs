@@ -19,7 +19,30 @@ public static class BookProxyRules
         "archive.org",           // Internet Archive search
         "www.worldcat.org",      // WorldCat
         "xisbn.worldcat.org",    // WorldCat xISBN
+        "www.googleapis.com",    // Google Books (only under /books/v1/, see AllowedPathPrefixes)
+        "api2.isbndb.com",       // ISBNdb
     };
+
+    /// <summary>
+    /// Hosts that serve more than book data, limited to the book part of their site.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> AllowedPathPrefixes =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["www.googleapis.com"] = "/books/v1/",
+        };
+
+    /// <summary>How each keyed book site takes its key. Keys live in server settings only.</summary>
+    private static readonly IReadOnlyDictionary<string, (Func<BookApiKeys, string?> Key, string? QueryName, string? HeaderName)> KeyPlacement =
+        new Dictionary<string, (Func<BookApiKeys, string?>, string?, string?)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["www.googleapis.com"] = (k => k.GoogleBooks, "key", null),
+            ["api2.isbndb.com"] = (k => k.Isbndb, null, "Authorization"),
+            ["www.librarything.com"] = (k => k.LibraryThing, "apikey", null),
+            ["api.trove.nla.gov.au"] = (k => k.Trove, "key", null),
+            ["api.europeana.eu"] = (k => k.Europeana, "wskey", null),
+            ["api.dp.la"] = (k => k.Dpla, "api_key", null),
+        };
 
     /// <summary>True when <paramref name="url"/> is an http(s) address on an allowed host.</summary>
     public static bool IsAllowed(string? url, out Uri? uri)
@@ -34,8 +57,57 @@ public static class BookProxyRules
             return false;
         if (!AllowedHosts.Contains(parsed.IdnHost))
             return false;
+        if (AllowedPathPrefixes.TryGetValue(parsed.IdnHost, out var prefix)
+            && !parsed.AbsolutePath.StartsWith(prefix, StringComparison.Ordinal))
+            return false;
 
         uri = parsed;
         return true;
     }
+
+    /// <summary>
+    /// The request to send upstream for <paramref name="uri"/>: any key the caller put in the
+    /// address is dropped, and the server's own key for that site, when one is set, is added
+    /// as the site expects it (a query value or a header).
+    /// </summary>
+    public static (Uri Uri, KeyValuePair<string, string>? Header) WithServerKey(Uri uri, BookApiKeys keys)
+    {
+        if (!KeyPlacement.TryGetValue(uri.IdnHost, out var placement))
+            return (uri, null);
+
+        var key = placement.Key(keys);
+        if (placement.HeaderName is not null)
+            return (uri, string.IsNullOrWhiteSpace(key) ? null : new(placement.HeaderName, key));
+
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
+        var rebuilt = new Microsoft.AspNetCore.Http.Extensions.QueryBuilder();
+        foreach (var (name, values) in query)
+        {
+            if (string.Equals(name, placement.QueryName, StringComparison.OrdinalIgnoreCase))
+                continue;
+            foreach (var value in values)
+                rebuilt.Add(name, value ?? string.Empty);
+        }
+        if (!string.IsNullOrWhiteSpace(key))
+            rebuilt.Add(placement.QueryName!, key);
+
+        var builder = new UriBuilder(uri) { Query = rebuilt.ToQueryString().Value?.TrimStart('?') ?? string.Empty };
+        return (builder.Uri, null);
+    }
+}
+
+/// <summary>
+/// Book site keys, read from the BookApiKeys settings section (for example the
+/// BookApiKeys__GoogleBooks environment variable). They never reach the browser.
+/// </summary>
+public sealed class BookApiKeys
+{
+    public const string SectionName = "BookApiKeys";
+
+    public string? GoogleBooks { get; set; }
+    public string? Isbndb { get; set; }
+    public string? LibraryThing { get; set; }
+    public string? Trove { get; set; }
+    public string? Europeana { get; set; }
+    public string? Dpla { get; set; }
 }

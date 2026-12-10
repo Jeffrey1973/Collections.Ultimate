@@ -1,5 +1,7 @@
 using CollectionsUltimate.Application.Abstractions;
 using CollectionsUltimate.Domain;
+using CollectionsUltimate.Infrastructure.Sql;
+using Dapper;
 
 namespace CollectionsUltimate.Api.Security;
 
@@ -9,7 +11,8 @@ public sealed class HouseholdAccessLookup(
     IAccountHouseholdRepository memberships,
     ILibraryRepository libraries,
     ILibraryItemRepository items,
-    IImportRepository imports) : IHouseholdAccessLookup
+    IImportRepository imports,
+    SqlConnectionFactory db) : IHouseholdAccessLookup
 {
     public async Task<Guid?> GetAccountIdAsync(string auth0Sub, CancellationToken ct)
         => (await accounts.GetByAuth0SubAsync(auth0Sub, ct))?.Id.Value;
@@ -28,4 +31,27 @@ public sealed class HouseholdAccessLookup(
 
     public async Task<Guid?> GetImportBatchHouseholdIdAsync(Guid batchId, CancellationToken ct)
         => (await imports.GetBatchAsync(new ImportBatchId(batchId), ct))?.HouseholdId.Value;
+
+    public async Task<IReadOnlyList<Guid>> GetWorkHouseholdIdsAsync(Guid workId, CancellationToken ct)
+    {
+        const string sql = """
+            select distinct HouseholdId from dbo.LibraryItem where WorkId = @Id;
+            """;
+        using var conn = db.Create();
+        var rows = await conn.QueryAsync<Guid>(new CommandDefinition(sql, new { Id = workId }, cancellationToken: ct));
+        return rows.ToList();
+    }
+
+    public async Task<IReadOnlyList<Guid>> GetEditionHouseholdIdsAsync(Guid editionId, CancellationToken ct)
+    {
+        const string sql = """
+            select distinct li.HouseholdId
+            from dbo.LibraryItem li
+            where li.EditionId = @Id
+               or li.WorkId = (select e.WorkId from dbo.Edition e where e.Id = @Id);
+            """;
+        using var conn = db.Create();
+        var rows = await conn.QueryAsync<Guid>(new CommandDefinition(sql, new { Id = editionId }, cancellationToken: ct));
+        return rows.ToList();
+    }
 }

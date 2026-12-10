@@ -200,15 +200,6 @@ export async function lookupFromGoodreads(isbn: string): Promise<Partial<Book> |
 // Amazon Product API
 export async function lookupFromAmazon(isbn: string): Promise<Partial<Book> | null> {
   try {
-    const apiKey = import.meta.env.VITE_AMAZON_API_KEY
-    const accessKey = import.meta.env.VITE_AMAZON_ACCESS_KEY
-    const secretKey = import.meta.env.VITE_AMAZON_SECRET_KEY
-    
-    if (!apiKey || !accessKey || !secretKey) {
-      console.log('Amazon API credentials not configured')
-      return null
-    }
-    
     console.log('Looking up ISBN from Amazon:', isbn)
     // Would need Amazon Product Advertising API v5 implementation with signing
     console.log('Amazon requires Product Advertising API v5 setup with request signing')

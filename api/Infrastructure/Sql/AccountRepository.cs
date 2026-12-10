@@ -62,7 +62,7 @@ public sealed class AccountRepository : IAccountRepository
     public async Task<Account?> GetByEmailAsync(string email, CancellationToken ct)
     {
         const string sql = """
-            select Id, DisplayName, FirstName, LastName, Email, CAST(NULL AS NVARCHAR(200)) as Auth0Sub, CreatedUtc
+            select Id, DisplayName, FirstName, LastName, Email, Auth0Sub, CreatedUtc
             from dbo.Account
             where Email = @Email;
             """;

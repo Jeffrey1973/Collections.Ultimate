@@ -50,6 +50,7 @@ public static class BookProxyEndpoints
     {
         var builder = services.AddOptions<BookProxyOptions>();
         if (configure is not null) builder.Configure(configure);
+        services.AddOptions<BookApiKeys>();
 
         services.AddSingleton<BookProxyRateLimiter>();
         services.AddHttpClient(HttpClientName, (sp, client) =>
@@ -84,6 +85,7 @@ public static class BookProxyEndpoints
             IHttpClientFactory clients,
             BookProxyRateLimiter limiter,
             IOptions<BookProxyOptions> options,
+            IOptions<BookApiKeys> keys,
             CancellationToken ct) =>
         {
             var targetUrl = ctx.Request.Query["url"].FirstOrDefault();
@@ -112,7 +114,13 @@ public static class BookProxyEndpoints
                         return Results.Json(new { error = "Too many lookups. Try again in a minute." }, statusCode: 429);
                     }
 
-                    using var response = await client.GetAsync(current, ct);
+                    // The server adds the site's key here, so keys never ship in the web app.
+                    var (outbound, header) = BookProxyRules.WithServerKey(current, keys.Value);
+                    using var request = new HttpRequestMessage(HttpMethod.Get, outbound);
+                    if (header is { } h)
+                        request.Headers.TryAddWithoutValidation(h.Key, h.Value);
+
+                    using var response = await client.SendAsync(request, ct);
                     var status = (int)response.StatusCode;
 
                     if (status is >= 300 and < 400 && response.Headers.Location is { } location)

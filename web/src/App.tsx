@@ -6,7 +6,6 @@ import LoginPage from './pages/LoginPage.tsx'
 import HomePage from './pages/HomePage.tsx'
 import LibraryPage from './pages/LibraryPage.tsx'
 import AddBookPage from './pages/AddBookPage.tsx'
-import ApiTestPage from './pages/ApiTestPage.tsx'
 import BookDetailPage from './pages/BookDetailPage.tsx'
 import BookEditPage from './pages/BookEditPage.tsx'
 import HouseholdManagementPage from './pages/HouseholdManagementPage.tsx'
@@ -51,7 +50,6 @@ function AppContent() {
                   <Route path="/import" element={<EditRoute><ImportBooksPage /></EditRoute>} />
                   <Route path="/duplicates" element={<EditRoute><DuplicateReviewPage /></EditRoute>} />
                   <Route path="/enrich" element={<EditRoute><BatchEnrichmentPage /></EditRoute>} />
-                  <Route path="/api-test" element={<ApiTestPage />} />
                 </Routes>
               </Layout>
             </ProtectedRoute>
