@@ -3,6 +3,9 @@
   <Folder Name="/api/Api/">
     <Project Path="api/Api/CollectionsUltimate.Api.csproj" />
   </Folder>
+  <Folder Name="/api/Api.Tests/">
+    <Project Path="api/Api.Tests/CollectionsUltimate.Api.Tests.csproj" />
+  </Folder>
   <Folder Name="/api/Application/">
     <Project Path="api/Application/CollectionsUltimate.Application.csproj" />    
   </Folder>

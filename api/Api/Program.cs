@@ -8,6 +8,7 @@ using CollectionsUltimate.Infrastructure.Sql;
 using CollectionsUltimate.Infrastructure.Storage;
 using CollectionsUltimate.Infrastructure.Search;
 using Meilisearch;
+using CollectionsUltimate.Api.Security;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -43,6 +44,7 @@ builder.Services.AddScoped<IItemUpdateRepository, ItemUpdateRepository>();
 builder.Services.AddScoped<ITagRepository, TagRepository>();
 builder.Services.AddScoped<IItemEventRepository, ItemEventRepository>();
 builder.Services.AddScoped<ILibraryRepository, LibraryRepository>();
+builder.Services.AddHouseholdAccess();
 
 // Register Meilisearch
 var meiliUrl = builder.Configuration["Meilisearch:Url"] ?? "http://localhost:7700";
@@ -152,6 +154,9 @@ app.UseCors("AllowFrontend");
 // Auth middleware (only active when Auth0 is configured)
 app.UseAuthentication();
 app.UseAuthorization();
+
+// Household membership check for every household-scoped /api route (see Security/HouseholdAccessMiddleware.cs)
+app.UseHouseholdAccess();
 
 app.UseStaticFiles();
 
@@ -267,10 +272,27 @@ app.MapGet("/api/households", async (
     return Results.Ok(households);
 }).RequireAuthorization();
 
-app.MapPost("/api/households", async (CreateHouseholdRequest request, IHouseholdRepository repo, CancellationToken ct) =>
+app.MapPost("/api/households", async (
+    CreateHouseholdRequest request,
+    HttpContext http,
+    IHouseholdRepository repo,
+    IAccountRepository accountRepo,
+    IAccountHouseholdRepository accountHouseholdRepo,
+    CancellationToken ct) =>
 {
+    var sub = http.User.FindFirstValue(ClaimTypes.NameIdentifier)
+           ?? http.User.FindFirstValue("sub");
+    if (string.IsNullOrEmpty(sub))
+        return Results.Unauthorized();
+
+    var account = await accountRepo.GetByAuth0SubAsync(sub, ct);
+    if (account is null)
+        return Results.Unauthorized();
+
     var household = new Household { Name = request.Name };
     await repo.CreateAsync(household, ct);
+    // The creator owns the new household, so it shows up in their list.
+    await accountHouseholdRepo.AddAsync(account.Id, household.Id, "Owner", ct);
     return Results.Created($"/api/households/{household.Id.Value}", household);
 }).RequireAuthorization();
 
