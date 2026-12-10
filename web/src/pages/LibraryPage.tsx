@@ -7,6 +7,7 @@ import { Book } from '../api/books'
 import { getItems, getHouseholdLocations, mapSearchResultToBook, softDeleteItem, hardDeleteItem, getUserPreference, setUserPreference, updateItem, createHouseholdLocation, moveItemToHousehold } from '../api/backend'
 import { useHousehold } from '../context/HouseholdContext'
 import { useLibrary } from '../context/LibraryContext'
+import { useIsPhone } from '../hooks/useIsPhone'
 import { FIELD_DEFINITIONS, FIELD_CATEGORIES, type CategoryKey } from '../config/field-config'
 
 // Default fields shown in list/grid/catalog views
@@ -64,6 +65,7 @@ function LibraryPage() {
   const { selectedHousehold, households, isLoading: isLoadingHousehold, canEdit } = useHousehold()
   const { selectedLibrary, libraries } = useLibrary()
   const navigate = useNavigate()
+  const isPhone = useIsPhone()
   const [books, setBooks] = useState<Book[]>([])
   const [totalCount, setTotalCount] = useState(0)
   const savedFilters = useRef(loadSavedFilters())
@@ -1232,7 +1234,19 @@ function LibraryPage() {
 
       {!error && displayedBooks.length > 0 && (
         <>
-          {viewMode === 'list' && (() => {
+          {viewMode === 'list' && isPhone && (
+            <PhoneBookList
+              books={displayedBooks}
+              fields={displayFields.filter(f => f !== 'coverImage').slice(0, 2)}
+              highlight={showPreviouslyOwned}
+              onOpen={(book) => {
+                sessionStorage.setItem(SCROLL_BOOK_KEY, book.id)
+                navigate(`/book/${book.id}`)
+              }}
+            />
+          )}
+
+          {viewMode === 'list' && !isPhone && (() => {
             const showCover = displayFields.includes('coverImage')
             const dataFields = displayFields.filter(f => f !== 'coverImage')
             // Build grid template: optional cover + title + each display field + action icons
@@ -2314,6 +2328,80 @@ function LibraryPage() {
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+/**
+ * The list view on a phone: one tap-sized row per book with its cover, title and the first
+ * two columns the person chose. Moving or removing a book is on the book's own page.
+ */
+function PhoneBookList({ books, fields, highlight, onOpen }: {
+  books: Book[]
+  fields: string[]
+  highlight: boolean
+  onOpen: (book: Book) => void
+}) {
+  const text = (value: any): string => {
+    if (value === null || value === undefined || value === '') return ''
+    if (Array.isArray(value)) {
+      return value.map(v => typeof v === 'object' ? (v.text || v.name || '') : v).filter(Boolean).join(', ')
+    }
+    if (typeof value === 'boolean') return value ? 'Yes' : 'No'
+    if (typeof value === 'object') return ''
+    return String(value)
+  }
+
+  return (
+    <div style={{ background: 'white', borderRadius: 10, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
+      {books.map((book) => {
+        const details = fields.map(f => text((book as any)[f])).filter(Boolean).join(' · ')
+        return (
+          <button
+            key={book.id}
+            type="button"
+            data-book-id={book.id}
+            onClick={() => onOpen(book)}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.75rem',
+              width: '100%',
+              minHeight: 72,
+              padding: '0.5rem 0.75rem',
+              border: 'none',
+              borderBottom: '1px solid #f1f5f9',
+              background: highlight ? '#fffbeb' : 'white',
+              textAlign: 'left',
+              cursor: 'pointer',
+              font: 'inherit',
+              color: 'inherit',
+            }}
+          >
+            {book.coverImageUrl ? (
+              <img
+                src={book.coverImageUrl}
+                alt=""
+                loading="lazy"
+                style={{ width: 40, height: 56, objectFit: 'cover', borderRadius: 3, flexShrink: 0, background: '#f1f5f9' }}
+              />
+            ) : (
+              <div style={{ width: 40, height: 56, borderRadius: 3, background: '#f1f5f9', border: '1px solid #e2e8f0', flexShrink: 0 }} />
+            )}
+            <span style={{ minWidth: 0, flex: 1 }}>
+              <span style={{ display: 'block', fontWeight: 600, fontSize: '0.95rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {book.title}
+              </span>
+              {details && (
+                <span style={{ display: 'block', fontSize: '0.8rem', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {details}
+                </span>
+              )}
+            </span>
+            <span aria-hidden="true" style={{ color: '#cbd5e1', fontSize: '1.2rem' }}>›</span>
+          </button>
+        )
+      })}
     </div>
   )
 }

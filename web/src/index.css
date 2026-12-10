@@ -83,17 +83,22 @@ body {
   transition: transform 0.2s, box-shadow 0.2s;
 }
 
-.card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+/* Lift effects only where there is a mouse; on touch screens they stick after a tap. */
+@media (hover: hover) {
+  .card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  }
 }
 
 /* Grid Layouts */
 .library-list-row > div {
   transition: background-color 0.1s;
 }
-.library-list-row:hover > div {
-  background-color: #f1f5f9 !important;
+@media (hover: hover) {
+  .library-list-row:hover > div {
+    background-color: #f1f5f9 !important;
+  }
 }
 
 .book-grid {
@@ -136,8 +141,10 @@ body {
   transition: background-color 0.2s, transform 0.1s;
 }
 
-.btn:hover {
-  transform: translateY(-1px);
+@media (hover: hover) {
+  .btn:hover {
+    transform: translateY(-1px);
+  }
 }
 
 .btn:active {
@@ -367,5 +374,116 @@ body {
 @media (max-width: 768px) {
   .two-col-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ── Phone layout ──────────────────────────────────────────────────────────── */
+
+.header-pickers {
+  display: contents;
+}
+
+.mobile-tabbar {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  /* Header: logo and account menu on one row, the two pickers full width below */
+  .header-nav {
+    gap: 0.25rem 0.5rem;
+  }
+
+  .header-user {
+    margin-left: auto;
+  }
+
+  .header-pickers {
+    display: flex;
+    order: 3;
+    flex: 1 1 100%;
+    gap: 0.5rem;
+  }
+
+  .header-pickers > div {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 !important;
+  }
+
+  .header-pickers label {
+    display: none;
+  }
+
+  .header-pickers select {
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+  }
+
+  /* Library and Add Book move to the bottom tabs */
+  .header-links {
+    display: none;
+  }
+
+  /* Room for the bottom tabs below the footer */
+  .app-footer {
+    padding-bottom: calc(4.5rem + env(safe-area-inset-bottom)) !important;
+  }
+
+  .mobile-tabbar {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 200;
+    background: rgba(255, 255, 255, 0.97);
+    border-top: 1px solid #e2e8f0;
+    padding: 0.25rem env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
+  .mobile-tab {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 52px;
+    gap: 2px;
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: #64748b;
+    text-decoration: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .mobile-tab-icon {
+    font-size: 1.25rem;
+    line-height: 1;
+  }
+
+  .mobile-tab.active {
+    color: #2563eb;
+  }
+
+  /* The save bar on Add/Edit sits above the tabs */
+  .sticky-action-bar {
+    bottom: calc(3.5rem + env(safe-area-inset-bottom));
+    padding-bottom: 0.75rem;
+  }
+
+  /* Side-by-side comparisons stack on a phone */
+  .stack-on-phone {
+    grid-template-columns: 1fr !important;
+  }
+
+  .compare-row {
+    grid-template-columns: 84px 1fr 1fr !important;
+    font-size: 0.8rem;
+  }
+
+  /* Buttons big enough to tap */
+  .btn {
+    min-height: 44px;
   }
 }

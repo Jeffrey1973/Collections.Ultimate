@@ -274,7 +274,7 @@ function DuplicateReviewPage() {
         <div style={{ maxWidth: '600px', margin: '2rem auto', textAlign: 'center' }}>
           <div style={{ fontSize: '3rem', marginBottom: '1rem' }}>&#127881;</div>
           <h2 style={{ marginBottom: '1.5rem' }}>All {totalGroups} duplicate groups reviewed</h2>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem', marginBottom: '2rem' }}>
+          <div className="stack-on-phone" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem', marginBottom: '2rem' }}>
             <StatCard label="Merged" value={stats.merged} color="#059669" />
             <StatCard label="Not Duplicates" value={stats.notDuplicates} color="#2563eb" />
             <StatCard label="Skipped" value={stats.skipped} color="#94a3b8" />
@@ -409,7 +409,7 @@ function DuplicateReviewPage() {
       </div>
 
       {/* Item cards — key forces remount on group change */}
-      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(items.length, 3)}, 1fr)`, gap: '1rem', marginBottom: '1.5rem' }}>
+      <div className="stack-on-phone" style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(items.length, 3)}, 1fr)`, gap: '1rem', marginBottom: '1.5rem' }}>
         {items.map((item, idx) => {
           const isKept = !!keepMap[item.itemId]
           return (

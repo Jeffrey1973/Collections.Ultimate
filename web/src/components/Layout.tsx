@@ -3,6 +3,7 @@ import { ReactNode } from 'react'
 import HouseholdSelector from './HouseholdSelector.tsx'
 import LibrarySelector from './LibrarySelector.tsx'
 import UserMenu from './UserMenu.tsx'
+import MobileTabBar from './MobileTabBar.tsx'
 import { useHousehold } from '../context/HouseholdContext'
 import { LegalLinks } from '../pages/legal/LegalLayout'
 
@@ -25,8 +26,10 @@ function Layout({ children }: LayoutProps) {
           <Link to="/" className="header-logo">
             📚 Collections
           </Link>
-          <HouseholdSelector />
-          <LibrarySelector />
+          <div className="header-pickers">
+            <HouseholdSelector />
+            <LibrarySelector />
+          </div>
           <div className="header-links">
             <Link to="/library" style={{ color: '#64748b', textDecoration: 'none', fontWeight: 500 }}>
               Library
@@ -37,7 +40,9 @@ function Layout({ children }: LayoutProps) {
               </Link>
             )}
           </div>
-          <UserMenu />
+          <div className="header-user">
+            <UserMenu />
+          </div>
         </nav>
       </header>
 
@@ -47,7 +52,7 @@ function Layout({ children }: LayoutProps) {
       </main>
 
       {/* Footer */}
-      <footer style={{
+      <footer className="app-footer" style={{
         backgroundColor: 'white',
         borderTop: '1px solid #e2e8f0',
         padding: '1rem',
@@ -58,6 +63,8 @@ function Layout({ children }: LayoutProps) {
         Collections Ultimate © 2026
         <LegalLinks />
       </footer>
+
+      <MobileTabBar canEdit={canEdit} />
     </div>
   )
 }
