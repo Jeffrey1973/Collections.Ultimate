@@ -2239,3 +2239,83 @@ export async function downloadLibraryCsv(householdId: string): Promise<void> {
   link.remove()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
+
+// ─── Household invite links ─────────────────────────────────────────────────
+
+export type InviteRole = 'Member' | 'ReadOnly'
+
+export interface CreatedInvite {
+  id: string
+  token: string
+  role: InviteRole
+  expiresUtc: string
+}
+
+export interface PendingInvite {
+  id: string
+  role: InviteRole
+  createdUtc: string
+  expiresUtc: string
+  invitedBy: string | null
+}
+
+export interface InvitePreview {
+  householdName: string
+  role: InviteRole
+  invitedBy: string | null
+  expiresUtc: string
+  status: 'open' | 'used' | 'expired'
+}
+
+export type InviteAcceptResult =
+  | { status: 'joined'; householdId: string; role: InviteRole }
+  | { status: 'alreadyMember'; householdId: string }
+  | { status: 'expired' | 'used' | 'notFound' }
+
+/** The address someone opens to join, built from the secret the server returns once. */
+export function inviteLinkUrl(token: string): string {
+  return `${window.location.origin}/invite/${token}`
+}
+
+/** Owner only: makes a one-time link that lets the person who opens it join with `role`. */
+export async function createInvite(householdId: string, role: InviteRole): Promise<CreatedInvite> {
+  const resp = await authFetch(`${API_BASE_URL}/api/households/${householdId}/invites`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role }),
+  })
+  if (!resp.ok) throw new Error('The invite link could not be made. Please try again.')
+  return resp.json()
+}
+
+/** Owner only: links that haven't been used and haven't expired. */
+export async function listInvites(householdId: string): Promise<PendingInvite[]> {
+  const resp = await authFetch(`${API_BASE_URL}/api/households/${householdId}/invites`)
+  if (!resp.ok) throw new Error('Invite links could not be loaded.')
+  return resp.json()
+}
+
+/** Owner only: stops a link from working. */
+export async function cancelInvite(householdId: string, inviteId: string): Promise<void> {
+  const resp = await authFetch(`${API_BASE_URL}/api/households/${householdId}/invites/${inviteId}`, {
+    method: 'DELETE',
+  })
+  if (!resp.ok && resp.status !== 404) throw new Error('The link could not be cancelled. Please try again.')
+}
+
+/** What a link is for. Null when the link doesn't exist (or was cancelled). */
+export async function getInvite(token: string): Promise<InvitePreview | null> {
+  const resp = await authFetch(`${API_BASE_URL}/api/invites/${encodeURIComponent(token)}`)
+  if (resp.status === 404) return null
+  if (!resp.ok) throw new Error('This invite could not be loaded. Please try again.')
+  return resp.json()
+}
+
+/** Joins the household the link is for. */
+export async function acceptInvite(token: string): Promise<InviteAcceptResult> {
+  const resp = await authFetch(`${API_BASE_URL}/api/invites/${encodeURIComponent(token)}/accept`, {
+    method: 'POST',
+  })
+  if (resp.ok || resp.status === 404 || resp.status === 410) return resp.json()
+  throw new Error('Joining did not work. Please try again.')
+}

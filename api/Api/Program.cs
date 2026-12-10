@@ -12,6 +12,7 @@ using CollectionsUltimate.Api.Security;
 using CollectionsUltimate.Api.Proxy;
 using CollectionsUltimate.Api.Accounts;
 using CollectionsUltimate.Api.Export;
+using CollectionsUltimate.Api.Invites;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -51,6 +52,7 @@ builder.Services.AddHouseholdAccess();
 builder.Services.AddBookProxy();
 builder.Services.Configure<BookApiKeys>(builder.Configuration.GetSection(BookApiKeys.SectionName));
 builder.Services.AddAccountDeletion(builder.Configuration);
+builder.Services.AddHouseholdInvites();
 
 // Register Meilisearch
 var meiliUrl = builder.Configuration["Meilisearch:Url"] ?? "http://localhost:7700";
@@ -194,6 +196,9 @@ app.MapAccountDeletion();
 
 // ─── Export a household's books as CSV (see Export/LibraryExportEndpoints.cs) ──
 app.MapLibraryExport();
+
+// ─── Household invite links (see Invites/HouseholdInviteEndpoints.cs) ──────────
+app.MapHouseholdInvites();
 
 app.MapGet("/api/households", async (
     HttpContext http,
@@ -817,6 +822,7 @@ app.MapPost("/api/households/{householdId:guid}/members", async (
     AddMemberRequest request,
     IAccountRepository accountRepo,
     IAccountHouseholdRepository ahRepo,
+    ILibraryRepository libraryRepo,
     CancellationToken ct) =>
 {
     var account = await accountRepo.GetByEmailAsync(request.Email, ct);
@@ -825,6 +831,9 @@ app.MapPost("/api/households/{householdId:guid}/members", async (
 
     var role = request.Role ?? "Member";
     await ahRepo.AddAsync(account.Id, new HouseholdId(householdId), role, ct);
+    // Libraries are only listed for their members, so a new household member needs to be in them too.
+    foreach (var library in await libraryRepo.ListByHouseholdAsync(new HouseholdId(householdId), ct))
+        await libraryRepo.AddMemberAsync(library.Id, account.Id, role, ct);
     return Results.Ok(new { accountId = account.Id.Value, displayName = account.DisplayName, firstName = account.FirstName, lastName = account.LastName, email = account.Email, role });
 }).RequireAuthorization();
 

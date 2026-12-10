@@ -53,6 +53,10 @@ public static class HouseholdAccessRules
                     : HouseholdAccessLevel.Owner;
         }
 
+        // Invite links let someone join, so only owners create, list or cancel them.
+        if (pattern.StartsWith("/api/households/{householdId}/invites", StringComparison.OrdinalIgnoreCase))
+            return HouseholdAccessLevel.Owner;
+
         // Linking an account to a household as Owner must not let anyone claim a household.
         if (pattern == "/api/accounts/{accountId}/households/{householdId}" && m == "POST")
             return HouseholdAccessLevel.Owner;

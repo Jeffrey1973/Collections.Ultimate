@@ -17,6 +17,9 @@ public class HouseholdAccessRulesTests
     [InlineData("POST", "/api/households/{householdId:guid}/members", HouseholdAccessLevel.Owner)]
     [InlineData("PATCH", "/api/households/{householdId:guid}/members/{accountId:guid}", HouseholdAccessLevel.Owner)]
     [InlineData("POST", "/api/accounts/{accountId:guid}/households/{householdId:guid}", HouseholdAccessLevel.Owner)]
+    [InlineData("POST", "/api/households/{householdId:guid}/invites", HouseholdAccessLevel.Owner)]
+    [InlineData("GET", "/api/households/{householdId:guid}/invites", HouseholdAccessLevel.Owner)]
+    [InlineData("DELETE", "/api/households/{householdId:guid}/invites/{inviteId:guid}", HouseholdAccessLevel.Owner)]
     public void Required_level_follows_method_and_route(string method, string pattern, HouseholdAccessLevel expected)
     {
         Assert.Equal(expected, HouseholdAccessRules.RequiredLevel(method, pattern, Me, Someone));

@@ -73,19 +73,21 @@ CREATE TABLE dbo.AccountHousehold (
 CREATE TABLE dbo.AccountInvitation (
     Id                  UNIQUEIDENTIFIER NOT NULL DEFAULT (NEWID()),
     Token               NVARCHAR(200)    NOT NULL,
-    Email               NVARCHAR(640)    NOT NULL,
+    Email               NVARCHAR(640)    NULL,
     InvitedByAccountId  UNIQUEIDENTIFIER NULL,
     HouseholdId         UNIQUEIDENTIFIER NULL,
     ExpiresUtc          DATETIMEOFFSET   NOT NULL,
     AcceptedUtc         DATETIMEOFFSET   NULL,
     AcceptedAccountId   UNIQUEIDENTIFIER NULL,
     CreatedUtc          DATETIMEOFFSET   NOT NULL DEFAULT (SYSDATETIMEOFFSET()),
+    Role                NVARCHAR(40)     NULL,
     CONSTRAINT PK_AccountInvitation PRIMARY KEY (Id),
     CONSTRAINT FK_AccountInvitation_InvitedBy FOREIGN KEY (InvitedByAccountId) REFERENCES dbo.Account (Id),
     CONSTRAINT FK_AccountInvitation_Household FOREIGN KEY (HouseholdId)        REFERENCES dbo.Household (Id),
     CONSTRAINT FK_AccountInvitation_Accepted  FOREIGN KEY (AcceptedAccountId)  REFERENCES dbo.Account (Id),
     CONSTRAINT UQ_AccountInvitation_Token UNIQUE (Token)
 );
+CREATE INDEX IX_AccountInvitation_HouseholdId ON dbo.AccountInvitation (HouseholdId);
 
 -- ============================================================================
 -- 3. BIBLIOGRAPHIC TABLES
