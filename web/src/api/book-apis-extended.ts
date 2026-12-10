@@ -1,4 +1,5 @@
 // Extended API implementations
+import { authFetch } from './backend'
 import { Book } from './books'
 
 // CORS proxy configuration
@@ -8,7 +9,8 @@ const PROXY_URL = import.meta.env.VITE_PROXY_URL || 'http://localhost:3001'
 async function fetchThroughProxy(url: string, options?: RequestInit): Promise<Response> {
   const proxyUrl = `${PROXY_URL}/proxy?url=${encodeURIComponent(url)}`
   console.log(`🔄 Proxying request: ${url.substring(0, 80)}... via ${PROXY_URL}`)
-  return fetch(proxyUrl, options)
+  // The API's /proxy requires sign-in, so send the user's token.
+  return authFetch(proxyUrl, options)
 }
 
 // Deutsche Nationalbibliothek (German National Library)

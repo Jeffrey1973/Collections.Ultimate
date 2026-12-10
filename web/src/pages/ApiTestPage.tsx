@@ -1,3 +1,4 @@
+import { authFetch } from '../api/backend'
 import { useState } from 'react'
 // Import the actual API functions from books.ts - they are not exported, so we'll call them via dynamic import
 // For now, we'll use fetch directly but through the proxy
@@ -15,7 +16,8 @@ interface ApiTestResult {
 const PROXY_URL = import.meta.env.VITE_PROXY_URL || 'http://localhost:3001'
 const fetchThroughProxy = async (url: string, options?: RequestInit) => {
   const proxyUrl = `${PROXY_URL}/proxy?url=${encodeURIComponent(url)}`
-  return fetch(proxyUrl, options)
+  // The API's /proxy requires sign-in, so send the user's token.
+  return authFetch(proxyUrl, options)
 }
 
 export default function ApiTestPage() {
