@@ -2433,7 +2433,15 @@ function PhoneBookList({ books, fields, highlight, onOpen, onMoveLocation, onMov
 
 /** A book's cover that tries each fallback URL in turn and shows a plain box if none loads. */
 function PhoneCover({ book }: { book: Book }) {
-  const candidates = [book.coverImageUrl, ...(book.coverImageFallbacks ?? [])].filter((u): u is string => !!u)
+  // Repeated URLs are dropped, since retrying the same address wouldn't fire another error.
+  const candidates = Array.from(
+    new Set([book.coverImageUrl, ...(book.coverImageFallbacks ?? [])].filter((u): u is string => !!u)),
+  )
+  // Keyed by the URL list so a refreshed book with new covers starts again from the first one.
+  return <PhoneCoverImage key={candidates.join('\n')} candidates={candidates} />
+}
+
+function PhoneCoverImage({ candidates }: { candidates: string[] }) {
   const [index, setIndex] = useState(0)
   const box: CSSProperties = { width: 40, height: 56, borderRadius: 3, flexShrink: 0, background: '#f1f5f9' }
 
