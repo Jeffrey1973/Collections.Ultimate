@@ -14,6 +14,9 @@ import ImportBooksPage from './pages/ImportBooksPage.tsx'
 import DuplicateReviewPage from './pages/DuplicateReviewPage.tsx'
 import BatchEnrichmentPage from './pages/BatchEnrichmentPage.tsx'
 import AccountPage from './pages/AccountPage.tsx'
+import PrivacyPage from './pages/legal/PrivacyPage.tsx'
+import TermsPage from './pages/legal/TermsPage.tsx'
+import SupportPage from './pages/legal/SupportPage.tsx'
 import { HouseholdProvider } from './context/HouseholdContext.tsx'
 import { LibraryProvider } from './context/LibraryContext.tsx'
 import { useAuth } from './context/AuthContext.tsx'
@@ -22,23 +25,31 @@ import CompleteProfileModal from './components/CompleteProfileModal.tsx'
 function AppContent() {
   const { needsProfileCompletion, updateUserProfile } = useAuth()
 
+  // Only inside the signed-in app, so the public pages stay readable.
+  const profileModal = needsProfileCompletion && (
+    <CompleteProfileModal
+      onComplete={(firstName, lastName, displayName) => {
+        updateUserProfile(firstName, lastName, displayName)
+      }}
+    />
+  )
+
   return (
     <>
-      {needsProfileCompletion && (
-        <CompleteProfileModal
-          onComplete={(firstName, lastName, displayName) => {
-            updateUserProfile(firstName, lastName, displayName)
-          }}
-        />
-      )}
       <BrowserRouter>
         <Routes>
           {/* Public route — login page (no Layout chrome) */}
           <Route path="/login" element={<LoginPage />} />
 
+          {/* Public pages — must open without signing in (App Store needs these links) */}
+          <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="/terms" element={<TermsPage />} />
+          <Route path="/support" element={<SupportPage />} />
+
           {/* Protected routes — require authentication when Auth0 is configured */}
           <Route path="*" element={
             <ProtectedRoute>
+              {profileModal}
               <Layout>
                 <Routes>
                   <Route path="/" element={<HomePage />} />

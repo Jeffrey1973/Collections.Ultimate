@@ -1,5 +1,6 @@
 import { useAuth } from '../context/AuthContext'
 import { Navigate } from 'react-router-dom'
+import { LegalLinks } from './legal/LegalLayout'
 
 export default function LoginPage() {
   const { isAuthenticated, isLoading, login, signup } = useAuth()
@@ -154,6 +155,10 @@ export default function LoginPage() {
         }}>
           Secured with Auth0
         </p>
+        <p style={{ marginTop: '0.75rem', fontSize: '0.8rem', color: '#64748b' }}>
+          By signing in you agree to our terms and privacy policy.
+        </p>
+        <LegalLinks />
       </div>
     </div>
   )

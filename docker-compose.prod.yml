@@ -84,6 +84,7 @@ services:
         VITE_AUTH0_CLIENT_ID: "${AUTH0_CLIENT_ID}"
         VITE_AUTH0_AUDIENCE: "${AUTH0_AUDIENCE}"
         VITE_PROXY_URL: "https://${DOMAIN}"
+        VITE_SUPPORT_EMAIL: "${SUPPORT_EMAIL:-}"
     container_name: cu-frontend
     logging: *default-logging
     restart: unless-stopped
