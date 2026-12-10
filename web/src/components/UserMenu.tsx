@@ -49,6 +49,7 @@ export default function UserMenu() {
     { label: '📚 Libraries', path: '/libraries' },
     { label: '✨ Batch Enrich', path: '/enrich' },
     { label: '🔍 Duplicates', path: '/duplicates' },
+    { label: '⚙️ Account', path: '/account' },
   ];
 
   return (

@@ -11,10 +11,28 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      # Throwaway SQL Server for the database tests (AccountDeletionStoreSqlTests).
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "CiOnly-Passw0rd!"
+        ports:
+          - 1433:1433
+    env:
+      CU_TEST_SQL: "Server=localhost,1433;User Id=sa;Password=CiOnly-Passw0rd!;TrustServerCertificate=True;Encrypt=False"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Wait for SQL Server
+        run: |
+          for i in $(seq 1 60); do
+            if (echo > /dev/tcp/localhost/1433) 2>/dev/null; then echo "SQL Server port is open"; sleep 10; exit 0; fi
+            sleep 2
+          done
+          echo "SQL Server did not start"; exit 1
       - name: Test
         run: dotnet test api/Api.Tests/CollectionsUltimate.Api.Tests.csproj -c Release

@@ -13,6 +13,7 @@ import LibraryManagementPage from './pages/LibraryManagementPage.tsx'
 import ImportBooksPage from './pages/ImportBooksPage.tsx'
 import DuplicateReviewPage from './pages/DuplicateReviewPage.tsx'
 import BatchEnrichmentPage from './pages/BatchEnrichmentPage.tsx'
+import AccountPage from './pages/AccountPage.tsx'
 import { HouseholdProvider } from './context/HouseholdContext.tsx'
 import { LibraryProvider } from './context/LibraryContext.tsx'
 import { useAuth } from './context/AuthContext.tsx'
@@ -50,6 +51,7 @@ function AppContent() {
                   <Route path="/import" element={<EditRoute><ImportBooksPage /></EditRoute>} />
                   <Route path="/duplicates" element={<EditRoute><DuplicateReviewPage /></EditRoute>} />
                   <Route path="/enrich" element={<EditRoute><BatchEnrichmentPage /></EditRoute>} />
+                  <Route path="/account" element={<AccountPage />} />
                 </Routes>
               </Layout>
             </ProtectedRoute>
