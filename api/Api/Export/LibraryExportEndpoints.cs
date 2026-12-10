@@ -50,7 +50,7 @@ public static class LibraryExportEndpoints
             }
 
             var names = libraryList.ToDictionary(l => l.Id.Value, l => l.Name);
-            var csv = LibraryCsv.Build(all, names);
+            var csv = LibraryCsv.Build(LibraryCsv.OneRowPerItem(all), names);
 
             // UTF-8 with a byte-order mark, so Excel reads accented titles correctly.
             var bytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(csv)).ToArray();

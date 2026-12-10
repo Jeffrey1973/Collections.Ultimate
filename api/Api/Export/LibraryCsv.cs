@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using CollectionsUltimate.Domain;
 
 namespace CollectionsUltimate.Api.Export;
@@ -50,18 +52,100 @@ public static class LibraryCsv
             [
                 Text(i.Title), Text(i.Subtitle), Text(i.Authors), Text(i.SeriesName), Text(i.VolumeNumber),
                 Text(i.Publisher), Num(i.PublishedYear), Num(i.PageCount), Text(i.Format), Text(i.Binding),
-                Text(i.EditionStatement), Text(i.EditionLanguage ?? i.WorkLanguage),
-                Text(ids.Isbn13), Text(ids.Isbn10), Text(ids.Others),
+                Text(Edition(i)), Text(i.EditionLanguage ?? i.WorkLanguage),
+                Code(ids.Isbn13), Code(ids.Isbn10), Text(ids.Others),
                 Text(Join(i.Tags)), Text(Join(i.Subjects)),
                 Text(library), Text(i.LocationName), Text(i.Status), Text(i.Condition),
                 Text(i.ReadStatus), Text(i.DateStarted), Text(i.CompletedDate), Num(i.UserRating),
                 Text(i.AcquiredOn?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
-                Num(i.Price), Text(i.Barcode), Text(i.Notes), Text(i.WorkDescription),
+                Num(i.Price), Code(i.Barcode), Text(i.Notes), Text(i.WorkDescription),
                 Text(i.CreatedUtc.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
             ]);
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Merges search rows that are the same book. The item search returns one row per series a work
+    /// belongs to; the export wants one row per physical copy, with every series listed.
+    /// Order is kept; different copies of the same work stay separate.
+    /// </summary>
+    public static List<ItemSearchResult> OneRowPerItem(IEnumerable<ItemSearchResult> rows)
+    {
+        var order = new List<Guid>();
+        var groups = new Dictionary<Guid, List<ItemSearchResult>>();
+        foreach (var row in rows)
+        {
+            if (!groups.TryGetValue(row.ItemId, out var list))
+            {
+                groups[row.ItemId] = list = [];
+                order.Add(row.ItemId);
+            }
+            list.Add(row);
+        }
+
+        return order.Select(id =>
+        {
+            var list = groups[id];
+            if (list.Count == 1) return list[0];
+
+            var series = list
+                .Where(r => !string.IsNullOrWhiteSpace(r.SeriesName))
+                .GroupBy(r => r.SeriesName!, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.First())
+                .ToList();
+            var anyVolume = series.Any(r => !string.IsNullOrWhiteSpace(r.VolumeNumber));
+            return list[0] with
+            {
+                SeriesName = series.Count == 0 ? null : string.Join("; ", series.Select(r => r.SeriesName)),
+                VolumeNumber = anyVolume ? string.Join("; ", series.Select(r => r.VolumeNumber ?? "")) : null,
+            };
+        }).ToList();
+    }
+
+    /// <summary>
+    /// The book's edition. The form saves "Edition" (e.g. "Revised") in the edition's metadata and
+    /// "Edition statement" in its own column; both are kept.
+    /// </summary>
+    public static string? Edition(ItemSearchResult item)
+    {
+        string? fromMetadata = null;
+        if (!string.IsNullOrWhiteSpace(item.EditionMetadataJson))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(item.EditionMetadataJson);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty("edition", out var e)
+                    && e.ValueKind == JsonValueKind.String)
+                    fromMetadata = e.GetString()?.Trim();
+            }
+            catch (JsonException)
+            {
+                // Bad metadata shouldn't stop the export.
+            }
+        }
+
+        var parts = new[] { fromMetadata, item.EditionStatement?.Trim() }
+            .Where(v => !string.IsNullOrEmpty(v))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        return parts.Count == 0 ? null : string.Join("; ", parts);
+    }
+
+    private static readonly Regex DigitsOnly = new(@"^[0-9]+[Xx]?$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// An ISBN or barcode cell. Spreadsheets turn "0140449337" into the number 140449337 and long
+    /// barcodes into 9.78E+12, so an all-digit code is written as ="0140449337", which Excel,
+    /// Numbers and Google Sheets all read as text (the same trick Goodreads exports use).
+    /// </summary>
+    public static string Code(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return "";
+        var trimmed = value.Trim();
+        return DigitsOnly.IsMatch(trimmed) ? Field($"=\"{trimmed}\"") : Text(value);
     }
 
     /// <summary>Splits the "type:value||type:value" identifier list from the item search.</summary>

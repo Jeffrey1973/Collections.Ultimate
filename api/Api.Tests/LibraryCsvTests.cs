@@ -97,4 +97,50 @@ public class LibraryCsvTests
         Assert.Contains("2025-12-24", row);
         Assert.EndsWith(",2026-01-15", row);
     }
+
+    [Theory]
+    [InlineData("0140449337", "\"=\"\"0140449337\"\"\"")]
+    [InlineData("9780140449334", "\"=\"\"9780140449334\"\"\"")]
+    [InlineData("080442957X", "\"=\"\"080442957X\"\"\"")]
+    [InlineData("SHELF-12", "SHELF-12")]
+    [InlineData("=cmd", "'=cmd")]
+    [InlineData(null, "")]
+    public void Codes_keep_their_leading_zeros_in_spreadsheets(string? value, string expected)
+    {
+        Assert.Equal(expected, LibraryCsv.Code(value));
+    }
+
+    [Fact]
+    public void Edition_comes_from_metadata_and_the_edition_statement()
+    {
+        var both = Book() with { EditionMetadataJson = "{\"edition\":\"Revised\"}", EditionStatement = "2nd printing" };
+        Assert.Equal("Revised; 2nd printing", LibraryCsv.Edition(both));
+
+        var metadataOnly = Book() with { EditionMetadataJson = "{\"edition\":\"Revised\"}" };
+        Assert.Equal("Revised", LibraryCsv.Edition(metadataOnly));
+
+        var same = Book() with { EditionMetadataJson = "{\"edition\":\"Revised\"}", EditionStatement = "revised" };
+        Assert.Equal("Revised", LibraryCsv.Edition(same));
+
+        var broken = Book() with { EditionMetadataJson = "not json", EditionStatement = "First" };
+        Assert.Equal("First", LibraryCsv.Edition(broken));
+
+        Assert.Null(LibraryCsv.Edition(Book()));
+    }
+
+    [Fact]
+    public void A_book_in_two_series_becomes_one_row_and_separate_copies_stay_separate()
+    {
+        var first = Book(title: "Dune") with { SeriesName = "Dune Chronicles", VolumeNumber = "1" };
+        var sameItemOtherSeries = first with { SeriesName = "SF Masterworks", VolumeNumber = null };
+        var secondCopy = Book(title: "Dune") with { WorkId = first.WorkId, SeriesName = "Dune Chronicles", VolumeNumber = "1" };
+        var other = Book(title: "Emma");
+
+        var rows = LibraryCsv.OneRowPerItem([first, sameItemOtherSeries, secondCopy, other]);
+
+        Assert.Equal(new[] { first.ItemId, secondCopy.ItemId, other.ItemId }, rows.Select(r => r.ItemId).ToArray());
+        Assert.Equal("Dune Chronicles; SF Masterworks", rows[0].SeriesName);
+        Assert.Equal("1; ", rows[0].VolumeNumber);
+        Assert.Equal("Dune Chronicles", rows[1].SeriesName);
+    }
 }
