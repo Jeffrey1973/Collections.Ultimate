@@ -126,7 +126,7 @@ export default function DuplicateComparison({
               borderBottom: ebIdx < existingBooks.length - 1 ? '2px solid #e2e8f0' : undefined,
             }}>
               {/* Column headers */}
-              <div className=\"compare-row\" style={{
+              <div className="compare-row" style={{
                 display: 'grid', gridTemplateColumns: '140px 1fr 1fr', gap: 0,
                 position: 'sticky', top: 0, zIndex: 1, backgroundColor: '#f8fafc',
                 borderBottom: '1px solid #e2e8f0',
@@ -164,7 +164,7 @@ export default function DuplicateComparison({
               </div>
 
               {/* Cover images row */}
-              <div className=\"compare-row\" style={{
+              <div className="compare-row" style={{
                 display: 'grid', gridTemplateColumns: '140px 1fr 1fr', gap: 0,
                 borderBottom: '1px solid #f1f5f9',
               }}>
@@ -213,7 +213,7 @@ export default function DuplicateComparison({
                 const isDifferent = newStr.toLowerCase() !== existingStr.toLowerCase() && newStr && existingStr
 
                 return (
-                  <div key={row.key} className=\"compare-row\" style={{
+                  <div key={row.key} className="compare-row" style={{
                     display: 'grid', gridTemplateColumns: '140px 1fr 1fr', gap: 0,
                     borderBottom: '1px solid #f1f5f9',
                     backgroundColor: ri % 2 === 0 ? 'white' : '#fafafa',
