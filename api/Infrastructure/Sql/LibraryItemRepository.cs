@@ -144,6 +144,19 @@ public sealed class LibraryItemRepository : ILibraryItemRepository
         return affected > 0;
     }
 
+    public async Task<bool> DeleteFromHouseholdAsync(ItemId id, HouseholdId householdId, CancellationToken ct)
+    {
+        const string sql = """
+            delete from dbo.LibraryItem
+            where Id = @Id and HouseholdId = @HouseholdId;
+            """;
+
+        using var conn = _connectionFactory.Create();
+        var affected = await conn.ExecuteAsync(new CommandDefinition(
+            sql, new { Id = id.Value, HouseholdId = householdId.Value }, cancellationToken: ct));
+        return affected > 0;
+    }
+
     public async Task<bool> UpdateCustomCoverUrlAsync(ItemId id, string? url, CancellationToken ct)
     {
         const string sql = """

@@ -66,6 +66,19 @@ public sealed class HouseholdAccessMiddleware(RequestDelegate next)
         IReadOnlyList<Guid> households;
         if (householdId is not null)
         {
+            // A route that also names a book record, like tagging a book, needs that book to be
+            // on this household's shelf. Otherwise a member could reach another family's book.
+            if (workId is not null || editionId is not null)
+            {
+                var holders = editionId is not null
+                    ? await lookup.GetEditionHouseholdIdsAsync(editionId.Value, ct)
+                    : await lookup.GetWorkHouseholdIdsAsync(workId!.Value, ct);
+                if (!holders.Contains(householdId.Value))
+                {
+                    await Deny(context, "You don't have access to this book.");
+                    return;
+                }
+            }
             households = [householdId.Value];
         }
         else if (libraryId is not null || itemId is not null || batchId is not null)

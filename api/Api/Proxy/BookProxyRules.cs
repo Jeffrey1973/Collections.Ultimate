@@ -57,6 +57,10 @@ public static class BookProxyRules
             return false;
         if (!AllowedHosts.Contains(parsed.IdnHost))
             return false;
+        // Sites that get a server key are only called over https, so the key never travels in
+        // plain text. Redirect hops go through this check too.
+        if (KeyPlacement.ContainsKey(parsed.IdnHost) && parsed.Scheme != Uri.UriSchemeHttps)
+            return false;
         if (AllowedPathPrefixes.TryGetValue(parsed.IdnHost, out var prefix)
             && !parsed.AbsolutePath.StartsWith(prefix, StringComparison.Ordinal))
             return false;
@@ -93,6 +97,26 @@ public static class BookProxyRules
 
         var builder = new UriBuilder(uri) { Query = rebuilt.ToQueryString().Value?.TrimStart('?') ?? string.Empty };
         return (builder.Uri, null);
+    }
+
+    /// <summary>
+    /// Removes the server's key for <paramref name="uri"/>'s site from a response body. Some sites
+    /// echo the key back (Europeana returns it in an "apikey" field), and the body goes to the browser.
+    /// </summary>
+    public static string RedactServerKey(string body, Uri uri, BookApiKeys keys)
+    {
+        if (string.IsNullOrEmpty(body) || !KeyPlacement.TryGetValue(uri.IdnHost, out var placement))
+            return body;
+
+        var key = placement.Key(keys);
+        if (string.IsNullOrWhiteSpace(key))
+            return body;
+
+        var redacted = body.Replace(key, string.Empty, StringComparison.Ordinal);
+        var escaped = Uri.EscapeDataString(key);
+        if (escaped != key)
+            redacted = redacted.Replace(escaped, string.Empty, StringComparison.OrdinalIgnoreCase);
+        return redacted;
     }
 }
 

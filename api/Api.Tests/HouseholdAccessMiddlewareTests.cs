@@ -78,6 +78,7 @@ public class HouseholdAccessMiddlewareTests : IAsyncLifetime
             "/api/households/{householdId:guid}/locations",
             "/api/households/{householdId:guid}/members",
             "/api/households/{householdId:guid}/members/{accountId:guid}",
+            "/api/households/{householdId:guid}/works/{workId:guid}/tags",
             "/api/accounts/{accountId:guid}",
             "/api/accounts/{accountId:guid}/households",
             "/api/accounts/{accountId:guid}/households/{householdId:guid}",
@@ -253,6 +254,26 @@ public class HouseholdAccessMiddlewareTests : IAsyncLifetime
     {
         Assert.Equal(HttpStatusCode.Forbidden, (await Send("GET", $"/api/works/{OrphanWork}", "member")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await Send("POST", $"/api/works/{OrphanWork}/editions", "member")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Household_route_naming_a_book_needs_that_book_on_the_households_shelf()
+    {
+        // Tagging your own household's book works.
+        Assert.Equal(HttpStatusCode.OK,
+            (await Send("POST", $"/api/households/{Household}/works/{Work}/tags", "member")).StatusCode);
+        // An outsider can't tag another family's book through their own household.
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await Send("POST", $"/api/households/{OtherHousehold}/works/{Work}/tags", "outsider")).StatusCode);
+        // A book both households hold can be tagged by either.
+        Assert.Equal(HttpStatusCode.OK,
+            (await Send("POST", $"/api/households/{OtherHousehold}/works/{SharedWork}/tags", "outsider")).StatusCode);
+        // A book on nobody's shelf can't be tagged.
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await Send("POST", $"/api/households/{Household}/works/{OrphanWork}/tags", "member")).StatusCode);
+        // ReadOnly members still can't write.
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await Send("POST", $"/api/households/{Household}/works/{Work}/tags", "viewer")).StatusCode);
     }
 
     private sealed class FakeLookup : IHouseholdAccessLookup
