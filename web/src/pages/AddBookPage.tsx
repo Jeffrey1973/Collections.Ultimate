@@ -2,8 +2,8 @@ import { useState, useEffect } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import BarcodeScanner from '../components/BarcodeScanner'
 import BookSelectionModal from '../components/BookSelectionModal'
-import { searchBook, searchBookMultiple, Book, type SearchHints } from '../api/books'
-import { createBook, mapBookToIngestRequest, getDedupIndex, normalizeTitle, getAllHouseholdLocations, getItems, mapSearchResultToBook, IdentifierType, ContributorRole, SubjectScheme, type CreateBookIngestRequest } from '../api/backend'
+import { searchBookMultiple, Book, type SearchHints } from '../api/books'
+import { createBook, friendlyErrorMessage, mapBookToIngestRequest, getDedupIndex, normalizeTitle, getAllHouseholdLocations, getItems, mapSearchResultToBook, IdentifierType, ContributorRole, SubjectScheme, type CreateBookIngestRequest } from '../api/backend'
 import { useHousehold } from '../context/HouseholdContext'
 import DuplicateComparison from '../components/DuplicateComparison'
 import { 
@@ -67,6 +67,14 @@ function AddBookPage() {
   // Derived: whether a book has been populated from search results
   const isBookPopulated = !!(formData.title && (formData.title as string).trim())
 
+  // Open the camera straight away when the library's "Scan a barcode" button sent us here
+  useEffect(() => {
+    if ((location.state as { openScanner?: boolean } | null)?.openScanner) {
+      setShowScanner(true)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // Pre-populate form when duplicating from an existing book
   useEffect(() => {
     const state = location.state as { duplicateFrom?: Partial<Book> } | null
@@ -94,6 +102,12 @@ function AddBookPage() {
         .catch(() => {})
     }
   }, [selectedHousehold])
+
+  function handleBarcodeScanned(isbn: string) {
+    setShowScanner(false)
+    setSearchInput(isbn)
+    handleSearch(isbn)
+  }
 
   async function handleSearch(query: string) {
     setIsLoading(true)
@@ -227,7 +241,7 @@ function AddBookPage() {
       await createBook(bookRequest, selectedHousehold.id)
       navigate('/library', { state: { refreshTs: Date.now() } })
     } catch (err) {
-      setError('Failed to add book. Is the backend API running on port 5259?')
+      setError(friendlyErrorMessage(err, "We couldn't add this book. Please try again."))
       console.error('Failed to add book:', err)
     } finally {
       setIsLoading(false)

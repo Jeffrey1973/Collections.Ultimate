@@ -3,7 +3,7 @@ import { Navigate } from 'react-router-dom'
 import { LegalLinks } from './legal/LegalLayout'
 
 export default function LoginPage() {
-  const { isAuthenticated, isLoading, login, signup } = useAuth()
+  const { isAuthenticated, isLoading, login, signup, logout, loginError } = useAuth()
 
   // Already logged in — redirect to home
   if (isAuthenticated) {
@@ -90,8 +90,38 @@ export default function LoginPage() {
           fontSize: '0.95rem',
           marginBottom: '2rem',
         }}>
-          Your personal library management system
+          Catalog your books and share your library with family
         </p>
+
+        {!isLoading && loginError && (
+          <div role="alert" style={{
+            background: '#fef2f2',
+            border: '1px solid #fecaca',
+            color: '#991b1b',
+            borderRadius: '8px',
+            padding: '0.75rem 1rem',
+            marginBottom: '1rem',
+            fontSize: '0.9rem',
+            textAlign: 'left',
+          }}>
+            <div>{loginError}</div>
+            <button
+              onClick={logout}
+              style={{
+                marginTop: '0.5rem',
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                color: '#991b1b',
+                textDecoration: 'underline',
+                cursor: 'pointer',
+                fontSize: '0.9rem',
+              }}
+            >
+              Use a different account
+            </button>
+          </div>
+        )}
 
         {/* Login / Sign Up Buttons */}
         {isLoading ? (

@@ -9,6 +9,12 @@ import { enrichBook, applyEnrichment, type EnrichmentResult, type FieldDiff } fr
 import EnrichmentPreview from '../components/EnrichmentPreview'
 import ItemTimeline from '../components/ItemTimeline'
 
+/** "publishedDate" -> "Published date" */
+function humanizeKey(key: string): string {
+  const spaced = key.replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().trim()
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1)
+}
+
 function BookDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -230,18 +236,19 @@ function BookDetailPage() {
   function renderFieldValue(value: any): string {
     if (value === null || value === undefined) return ''
     if (Array.isArray(value)) {
-      // Handle array of objects (like subjects with text property)
-      if (value.length > 0 && typeof value[0] === 'object') {
-        return value.map(item => {
-          if (item.text) return item.text
-          if (item.name) return item.name
-          if (item.value) return item.value
-          return JSON.stringify(item)
-        }).join(', ')
-      }
-      return value.join(', ')
+      return value.map(renderFieldValue).filter(Boolean).join(', ')
     }
-    if (typeof value === 'object') return JSON.stringify(value, null, 2)
+    if (typeof value === 'object') {
+      // Common shapes first (subjects, contributors, identifiers)
+      for (const key of ['text', 'name', 'value', 'title', 'label']) {
+        if (typeof value[key] === 'string' && value[key].trim()) return value[key]
+      }
+      // Otherwise show plain "label: value" pairs, never raw data
+      return Object.entries(value)
+        .filter(([, v]) => v !== null && v !== undefined && v !== '' && typeof v !== 'object')
+        .map(([k, v]) => `${humanizeKey(k)}: ${v}`)
+        .join('; ')
+    }
     return String(value)
   }
 

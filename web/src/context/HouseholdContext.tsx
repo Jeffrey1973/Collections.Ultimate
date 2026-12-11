@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
-import { getAllHouseholds, createHousehold } from '../api/backend'
+import { getAllHouseholds, createHousehold, friendlyErrorMessage } from '../api/backend'
 import { useAuth } from './AuthContext'
 
 interface Household {
@@ -97,7 +97,7 @@ export function HouseholdProvider({ children }: HouseholdProviderProps) {
       setHouseholds(data)
     } catch (err) {
       console.error('Failed to load households:', err)
-      setError('Failed to load households. Is the backend API running?')
+      setError(friendlyErrorMessage(err, "We couldn't load your households. Please try again."))
     } finally {
       setIsLoading(false)
     }
