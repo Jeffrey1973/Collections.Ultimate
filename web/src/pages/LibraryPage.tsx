@@ -1,3 +1,4 @@
+import { useDialogs } from '../components/Dialogs'
 import { useState, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate, useLocation } from 'react-router-dom'
@@ -62,6 +63,7 @@ function loadSavedFields(): string[] {
 }
 
 function LibraryPage() {
+  const { notify } = useDialogs()
   const { selectedHousehold, households, isLoading: isLoadingHousehold, canEdit } = useHousehold()
   const { selectedLibrary, libraries } = useLibrary()
   const navigate = useNavigate()
@@ -388,7 +390,7 @@ function LibraryPage() {
       loadBooks()
     } catch (err) {
       console.error('Soft delete failed:', err)
-      alert('Failed to mark book as previously owned')
+      notify("We couldn't mark this book as previously owned. Please try again.")
     } finally {
       setIsDeleting(false)
     }
@@ -402,7 +404,7 @@ function LibraryPage() {
       loadBooks()
     } catch (err) {
       console.error('Hard delete failed:', err)
-      alert('Failed to delete book')
+      notify("We couldn't delete this book. Please try again.")
     } finally {
       setIsDeleting(false)
     }
@@ -416,7 +418,7 @@ function LibraryPage() {
       loadBooks()
     } catch (err) {
       console.error('Move to location failed:', err)
-      alert('Failed to move book to location')
+      notify("We couldn't move this book to that location. Please try again.")
     }
   }
 
@@ -427,7 +429,7 @@ function LibraryPage() {
       loadBooks()
     } catch (err) {
       console.error('Move to library failed:', err)
-      alert('Failed to move book to library')
+      notify("We couldn't move this book to that library. Please try again.")
     }
   }
 
@@ -439,7 +441,7 @@ function LibraryPage() {
       loadBooks()
     } catch (err) {
       console.error('Move to household failed:', err)
-      alert(`Failed to move book to ${targetName}`)
+      notify(`We couldn't move this book to ${targetName}. Please try again.`)
     } finally {
       setIsMovingHousehold(false)
     }
@@ -464,7 +466,7 @@ function LibraryPage() {
       setLocationSearch('')
       loadBooks()
     } catch (err: any) {
-      alert(err.message || 'Failed to create location')
+      notify(err.message || "We couldn't add this location. Please try again.")
     } finally {
       setIsCreatingLocation(false)
     }
@@ -488,7 +490,7 @@ function LibraryPage() {
     setBatchAction(null)
     setBatchConfirmText('')
     loadBooks()
-    if (failed > 0) alert(`${failed} of ${bookIds.length} books failed to update.`)
+    if (failed > 0) notify(`${failed} of ${bookIds.length} books couldn't be updated. Please try those again.`)
   }
 
   async function handleBatchHardDelete(bookIds: string[]) {
@@ -506,7 +508,7 @@ function LibraryPage() {
     setBatchAction(null)
     setBatchConfirmText('')
     loadBooks()
-    if (failed > 0) alert(`${failed} of ${bookIds.length} books failed to delete.`)
+    if (failed > 0) notify(`${failed} of ${bookIds.length} books couldn't be deleted. Please try those again.`)
   }
 
   async function handleBatchMoveToLocation(bookIds: string[], locationId: string) {
@@ -524,7 +526,7 @@ function LibraryPage() {
     setBatchAction(null)
     setBatchLocationSearch('')
     loadBooks()
-    if (failed > 0) alert(`${failed} of ${bookIds.length} books failed to move.`)
+    if (failed > 0) notify(`${failed} of ${bookIds.length} books couldn't be moved. Please try those again.`)
   }
 
   async function handleBatchMoveToLibrary(bookIds: string[], libraryId: string) {
@@ -541,7 +543,7 @@ function LibraryPage() {
     setBatchProgress(null)
     setBatchAction(null)
     loadBooks()
-    if (failed > 0) alert(`${failed} of ${bookIds.length} books failed to move.`)
+    if (failed > 0) notify(`${failed} of ${bookIds.length} books couldn't be moved. Please try those again.`)
   }
 
   // Show loading state while households are loading

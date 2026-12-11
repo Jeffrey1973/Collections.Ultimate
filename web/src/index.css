@@ -487,3 +487,111 @@ body {
     min-height: 44px;
   }
 }
+
+/* iPhone and iPad zoom the page in when you tap a text box smaller than 16px.
+   Many boxes set a smaller size inline, so this needs !important. Touch screens only. */
+@media (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* In-app messages and confirmations (replace the browser's pop-ups) */
+.btn-danger {
+  background-color: #dc2626;
+  color: white;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background-color: #b91c1c;
+}
+
+.app-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  z-index: 2000;
+}
+
+.app-dialog {
+  background: white;
+  border-radius: 12px;
+  padding: 1.5rem;
+  width: 100%;
+  max-width: 420px;
+  box-shadow: 0 20px 40px rgba(15, 23, 42, 0.25);
+}
+
+.app-dialog-title {
+  font-size: 1.125rem;
+  margin-bottom: 0.5rem;
+  color: #0f172a;
+}
+
+.app-dialog-message {
+  color: #334155;
+  margin-bottom: 1.25rem;
+  white-space: pre-line;
+}
+
+.app-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+}
+
+.app-notices {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  /* Clears the phone tab bar and the iPhone home indicator */
+  bottom: calc(5rem + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: min(92vw, 480px);
+  z-index: 2100;
+  pointer-events: none;
+}
+
+.app-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  background: #1e293b;
+  color: white;
+  border-radius: 10px;
+  padding: 0.75rem 1rem;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.3);
+  pointer-events: auto;
+}
+
+.app-notice span {
+  flex: 1;
+}
+
+.app-notice-close {
+  background: none;
+  border: none;
+  color: #cbd5e1;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 0.25rem;
+}
+
+@media (max-width: 480px) {
+  .app-dialog-actions {
+    flex-direction: column-reverse;
+  }
+
+  .app-dialog-actions .btn {
+    width: 100%;
+  }
+}

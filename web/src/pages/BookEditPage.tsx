@@ -1,3 +1,4 @@
+import { useDialogs } from '../components/Dialogs'
 import { useState, useEffect, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { getItem, updateItem, mapItemResponseToBook, getAllHouseholdLocations, getAllHouseholdCategories, createHouseholdCategory, createHouseholdLocation, ContributorRole, IdentifierType } from '../api/backend'
@@ -55,6 +56,7 @@ function computeChangedFields(original: Partial<Book>, current: Partial<Book>): 
 }
 
 function BookEditPage() {
+  const { notify } = useDialogs()
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { selectedHousehold } = useHousehold()
@@ -144,7 +146,7 @@ function BookEditPage() {
       setNewLocDescription('')
       setNewLocType('shelf')
     } catch (err: any) {
-      alert(err.message || 'Failed to create location')
+      notify(err.message || "We couldn't add this location. Please try again.")
     } finally {
       setIsCreatingLocation(false)
     }

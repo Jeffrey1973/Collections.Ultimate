@@ -1,3 +1,4 @@
+import { useDialogs } from '../components/Dialogs'
 import { useState, useEffect, useCallback } from 'react'
 import { useHousehold } from '../context/HouseholdContext'
 import { authFetch } from '../api/backend'
@@ -795,6 +796,7 @@ function AddMemberForm({
 type ActiveTab = 'households' | 'shelves' | 'digital' | 'members' | 'categories'
 
 export default function HouseholdManagementPage() {
+  const { notify } = useDialogs()
   const {
     households,
     selectedHousehold,
@@ -947,7 +949,7 @@ export default function HouseholdManagementPage() {
       await apiDeleteHousehold(deleteTarget.id)
     } catch (err) {
       setDeleteTarget(null)
-      window.alert(err instanceof Error ? err.message : String(err))
+      notify(err instanceof Error ? err.message : String(err))
       return
     }
     await refreshHouseholds()
@@ -970,7 +972,7 @@ export default function HouseholdManagementPage() {
         await loadLocations()
       } catch (err: any) {
         console.error('Failed to update location:', err)
-        alert(err.message || 'Failed to update location')
+        notify(err.message || "We couldn't update this location. Please try again.")
       }
     } else {
       // Create
@@ -984,7 +986,7 @@ export default function HouseholdManagementPage() {
         await loadLocations()
       } catch (err: any) {
         console.error('Failed to create location:', err)
-        alert(err.message || 'Failed to create location')
+        notify(err.message || "We couldn't add this location. Please try again.")
       }
     }
     setShowShelfForm(false)
@@ -998,7 +1000,7 @@ export default function HouseholdManagementPage() {
       await loadLocations()
     } catch (err: any) {
       console.error('Failed to delete location:', err)
-      alert(err.message || 'Failed to delete location')
+      notify(err.message || "We couldn't delete this location. Please try again.")
     }
     setDeleteTarget(null)
   }
@@ -1025,7 +1027,7 @@ export default function HouseholdManagementPage() {
         await loadLocations()
       } catch (err: any) {
         console.error('Failed to update digital location:', err)
-        alert(err.message || 'Failed to update digital location')
+        notify(err.message || "We couldn't update this digital location. Please try again.")
       }
     } else {
       try {
@@ -1037,7 +1039,7 @@ export default function HouseholdManagementPage() {
         await loadLocations()
       } catch (err: any) {
         console.error('Failed to create digital location:', err)
-        alert(err.message || 'Failed to create digital location')
+        notify(err.message || "We couldn't add this digital location. Please try again.")
       }
     }
     setShowDigitalForm(false)
@@ -1051,7 +1053,7 @@ export default function HouseholdManagementPage() {
       await loadLocations()
     } catch (err: any) {
       console.error('Failed to delete digital location:', err)
-      alert(err.message || 'Failed to delete digital location')
+      notify(err.message || "We couldn't delete this digital location. Please try again.")
     }
     setDeleteTarget(null)
   }

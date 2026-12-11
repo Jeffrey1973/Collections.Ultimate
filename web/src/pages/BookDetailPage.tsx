@@ -1,3 +1,4 @@
+import { useDialogs } from '../components/Dialogs'
 import { useState, useEffect, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { getItem, uploadItemCover, deleteItemCover, verifyItem, unverifyItem } from '../api/backend'
@@ -16,6 +17,7 @@ function humanizeKey(key: string): string {
 }
 
 function BookDetailPage() {
+  const { notify, confirm: confirmDialog } = useDialogs()
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { households, canEdit } = useHousehold()
@@ -69,7 +71,7 @@ function BookDetailPage() {
       navigate('/library')
     } catch (err) {
       console.error('Failed to soft-delete:', err)
-      alert('Failed to mark book as previously owned')
+      notify("We couldn't mark this book as previously owned. Please try again.")
     } finally {
       setIsDeleting(false)
     }
@@ -83,7 +85,7 @@ function BookDetailPage() {
       navigate('/library')
     } catch (err) {
       console.error('Failed to delete:', err)
-      alert('Failed to delete book')
+      notify("We couldn't delete this book. Please try again.")
     } finally {
       setIsDeleting(false)
     }
@@ -96,7 +98,7 @@ function BookDetailPage() {
       loadBook(id)
     } catch (err) {
       console.error('Failed to restore:', err)
-      alert('Failed to restore book')
+      notify("We couldn't restore this book. Please try again.")
     }
   }
 
@@ -109,7 +111,7 @@ function BookDetailPage() {
       // Update book with new custom cover URL
       setBook(prev => prev ? { ...prev, coverImageUrl: result.customCoverUrl, customCoverUrl: result.customCoverUrl } : prev)
     } catch (err: any) {
-      alert(err.message || 'Failed to upload cover')
+      notify(err.message || "We couldn't upload this cover photo. Please try again.")
       console.error('Cover upload failed:', err)
     } finally {
       setIsUploadingCover(false)
@@ -119,14 +121,14 @@ function BookDetailPage() {
 
   async function handleCoverDelete() {
     if (!id) return
-    if (!confirm('Remove your custom cover photo? The original cover image (if any) will be shown instead.')) return
+    if (!(await confirmDialog({ title: 'Remove your cover photo?', message: 'The original cover, if there is one, will be shown instead.', confirmLabel: 'Remove', danger: true }))) return
     setIsUploadingCover(true)
     try {
       await deleteItemCover(id)
       // Re-load to get the edition cover back
       loadBook(id)
     } catch (err) {
-      alert('Failed to remove custom cover')
+      notify("We couldn't remove your cover photo. Please try again.")
       console.error(err)
     } finally {
       setIsUploadingCover(false)
@@ -142,7 +144,7 @@ function BookDetailPage() {
       navigate('/library')
     } catch (err) {
       console.error('Failed to move book:', err)
-      alert(`Failed to move book to ${targetName}`)
+      notify(`We couldn't move this book to ${targetName}. Please try again.`)
     } finally {
       setIsMoving(false)
     }
@@ -195,7 +197,7 @@ function BookDetailPage() {
       // Reload the book to show updated data
       if (id) await loadBook(id)
     } catch (err: any) {
-      alert('Failed to apply enrichment: ' + (err.message || 'Unknown error'))
+      notify("We couldn't save the new details. Please try again.")
     } finally {
       setIsApplyingEnrichment(false)
     }
@@ -214,7 +216,7 @@ function BookDetailPage() {
       await loadBook(id)
     } catch (err) {
       console.error('Failed to toggle verification:', err)
-      alert('Failed to update verification status')
+      notify("We couldn't update whether this book is verified. Please try again.")
     } finally {
       setIsVerifying(false)
     }
