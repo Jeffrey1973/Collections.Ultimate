@@ -1,0 +1,38 @@
+name: Web build
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install
+        run: npm ci
+      # The app still has older strict-mode type warnings, so this step fails only on
+      # the kinds of error that crash a page when it runs: broken syntax, a name that
+      # doesn't exist, or an import of something a module doesn't export.
+      - name: Check for crash-causing type errors
+        run: |
+          npx tsc --noEmit -p . > tsc-output.txt || true
+          if grep -E "error TS(1[0-9]{3}|2304|2305|2552|2724|2614):" tsc-output.txt; then
+            echo "::error::Found errors that would crash the app (listed above)."
+            exit 1
+          fi
+          echo "No crash-causing errors. Other type warnings: $(grep -c 'error TS' tsc-output.txt || true)"
+      - name: Build
+        run: npm run build

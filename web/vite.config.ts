@@ -2,7 +2,12 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  // Production builds drop console.log/info/debug (they can show account
+  // details in a shared browser); console.warn and console.error stay.
+  esbuild: mode === 'production'
+    ? { pure: ['console.log', 'console.info', 'console.debug'] }
+    : undefined,
   plugins: [
     react(),
     VitePWA({
@@ -54,4 +59,4 @@ export default defineConfig({
     port: 5173,
     open: true
   }
-})
+}))

@@ -12,6 +12,7 @@ function BarcodeScanner({ onScan, onClose }: BarcodeScannerProps) {
   const [manualIsbn, setManualIsbn] = useState('')
   const videoRef = useRef<HTMLVideoElement>(null)
   const codeReaderRef = useRef<BrowserMultiFormatReader | null>(null)
+  const scannedRef = useRef(false)
 
   useEffect(() => {
     startScanning()
@@ -21,40 +22,34 @@ function BarcodeScanner({ onScan, onClose }: BarcodeScannerProps) {
   }, [])
 
   async function startScanning() {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError('This browser can\'t use the camera. Please enter the ISBN below.')
+      return
+    }
     try {
       const codeReader = new BrowserMultiFormatReader()
       codeReaderRef.current = codeReader
-      
-      const videoInputDevices = await codeReader.listVideoInputDevices()
-      
-      if (videoInputDevices.length === 0) {
-        setError('No camera found. Please enter ISBN manually below.')
-        return
-      }
-
-      // Prefer back camera on mobile
-      const selectedDevice = videoInputDevices.find(device => 
-        device.label.toLowerCase().includes('back')
-      ) || videoInputDevices[0]
-
       setIsScanning(true)
 
-      codeReader.decodeFromVideoDevice(
-        selectedDevice.deviceId,
+      // Ask for the back camera by facing mode. Device labels are empty until
+      // permission is granted (and on iPhone), so matching on "back" picked
+      // the front camera.
+      await codeReader.decodeFromConstraints(
+        { audio: false, video: { facingMode: { ideal: 'environment' } } },
         videoRef.current!,
-        (result, error) => {
-          if (result) {
-            const isbn = result.getText()
-            console.log('Barcode detected:', isbn)
+        (result) => {
+          if (result && !scannedRef.current) {
+            scannedRef.current = true
             stopScanning()
-            onScan(isbn)
+            onScan(result.getText())
           }
-          // Ignore errors - they happen continuously while scanning
+          // Errors fire on every frame without a barcode, so they are ignored.
         }
       )
     } catch (err) {
       console.error('Camera error:', err)
-      setError('Could not access camera. Please allow camera permissions or enter ISBN manually below.')
+      setIsScanning(false)
+      setError('Could not open the camera. Please allow camera access, or enter the ISBN below.')
     }
   }
 

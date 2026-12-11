@@ -32,6 +32,54 @@ export async function authFetch(input: RequestInfo | URL, init?: RequestInit): P
   return fetch(input, { ...init, headers });
 }
 
+// ─── Friendly error messages ────────────────────────────────────────────────
+
+/** Shown when the browser can't reach the server at all. */
+export const CONNECTION_ERROR_MESSAGE =
+  "We couldn't reach Collections Ultimate. Check your internet connection and try again."
+
+/**
+ * Pull a readable message out of a failed response. The API answers with
+ * { message } or { error } (and ASP.NET problem details use { detail } or { title }).
+ * Returns null when the body holds nothing a person could read.
+ */
+export async function readApiError(response: Response): Promise<string | null> {
+  try {
+    const text = await response.text()
+    if (!text) return null
+    try {
+      const data = JSON.parse(text)
+      const message = data?.message ?? data?.error ?? data?.detail ?? data?.title
+      return typeof message === 'string' && message.trim() ? message.trim() : null
+    } catch {
+      // A short plain-text answer is readable; an HTML error page is not.
+      const trimmed = text.trim()
+      return trimmed.length > 0 && trimmed.length <= 200 && !trimmed.startsWith('<') ? trimmed : null
+    }
+  } catch {
+    return null
+  }
+}
+
+/** A message that is safe to show a person, for any error caught in the UI. */
+export function friendlyErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof TypeError && /fetch|network|load failed/i.test(err.message)) {
+    return CONNECTION_ERROR_MESSAGE
+  }
+  if (err instanceof ApiError) return err.message
+  return fallback
+}
+
+/** An error whose message came from the server and can be shown as is. */
+export class ApiError extends Error {
+  readonly status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
 // ─── Dedup index for import ─────────────────────────────────────────────────
 
 export interface DedupIndex {
@@ -172,6 +220,8 @@ export interface CreateBookIngestRequest {
     notes?: string
     barcode?: string
     locationId?: string
+    /** Library to put the book in; the household's default library when left out */
+    libraryId?: string
     status?: string
     condition?: string
     acquiredOn?: string
@@ -798,20 +848,9 @@ export async function createBook(
     console.log('📥 Response status:', response.status, response.statusText)
 
     if (!response.ok) {
-      const contentType = response.headers.get('content-type')
-      let errorMessage = `HTTP ${response.status}: ${response.statusText}`
-      
-      if (contentType?.includes('application/json')) {
-        const errorData = await response.json()
-        console.error('❌ API Error (JSON):', errorData)
-        errorMessage = JSON.stringify(errorData, null, 2)
-      } else {
-        const errorText = await response.text()
-        console.error('❌ API Error (Text):', errorText)
-        errorMessage = errorText || errorMessage
-      }
-      
-      throw new Error(`Failed to create book: ${errorMessage}`)
+      const message = await readApiError(response)
+      console.error('❌ Failed to create book:', response.status, message)
+      throw new ApiError(message ?? "We couldn't add this book. Please try again.", response.status)
     }
 
     const result = await response.json()
@@ -819,8 +858,8 @@ export async function createBook(
     return result
   } catch (error: any) {
     console.error('❌ Network error:', error)
-    if (error.message.includes('Failed to fetch')) {
-      throw new Error('Cannot connect to backend API. Is it running on http://localhost:5259? Check for CORS issues.')
+    if (error instanceof TypeError) {
+      throw new ApiError(CONNECTION_ERROR_MESSAGE, 0)
     }
     throw error
   }
@@ -901,9 +940,9 @@ export async function getItems(
   const response = await authFetch(url)
 
   if (!response.ok) {
-    const errorText = await response.text()
-    console.error('❌ Failed to fetch items:', errorText)
-    throw new Error('Failed to fetch items')
+    const message = await readApiError(response)
+    console.error('❌ Failed to fetch items:', response.status, message)
+    throw new ApiError(message ?? "We couldn't load your books. Please try again.", response.status)
   }
 
   const data = await response.json()
@@ -1973,8 +2012,8 @@ export async function getAllHouseholds(): Promise<any[]> {
     return households
   } catch (error: any) {
     console.error('❌ Network error fetching households:', error)
-    if (error.message.includes('Failed to fetch')) {
-      throw new Error('Cannot connect to backend API. Is it running on http://localhost:5259? Check for CORS issues.')
+    if (error instanceof TypeError) {
+      throw new ApiError(CONNECTION_ERROR_MESSAGE, 0)
     }
     throw error
   }

@@ -25,6 +25,8 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   /** True if user needs to complete their profile (no first/last name) */
   needsProfileCompletion: boolean;
+  /** Hide the name prompt until the next visit */
+  skipProfileCompletion: () => void;
   /** Update user profile after completing profile form */
   updateUserProfile: (firstName: string, lastName: string, displayName: string) => void;
   /** Trigger Auth0 login redirect */
@@ -35,6 +37,8 @@ interface AuthContextValue {
   logout: () => void;
   /** Get a valid access token for API calls */
   getAccessToken: () => Promise<string | null>;
+  /** A message to show on the sign-in page when signing in didn't work */
+  loginError: string | null;
 }
 
 const AuthContext = createContext<AuthContextValue>({
@@ -43,10 +47,12 @@ const AuthContext = createContext<AuthContextValue>({
   isAuthenticated: false,
   needsProfileCompletion: false,
   updateUserProfile: () => {},
+  skipProfileCompletion: () => {},
   login: () => {},
   signup: () => {},
   logout: () => {},
   getAccessToken: async () => null,
+  loginError: null,
 });
 
 export const useAuth = () => useContext(AuthContext);
@@ -57,6 +63,20 @@ const AUTH0_DOMAIN = import.meta.env.VITE_AUTH0_DOMAIN || '';
 const AUTH0_CLIENT_ID = import.meta.env.VITE_AUTH0_CLIENT_ID || '';
 const AUTH0_AUDIENCE = import.meta.env.VITE_AUTH0_AUDIENCE || '';
 const AUTH0_ENABLED = !!(AUTH0_DOMAIN && AUTH0_CLIENT_ID);
+const PROFILE_SKIP_KEY = 'cu.profilePromptSkipped';
+
+/** A readable reason for a failed sign-in, using the server's own words where it gave some. */
+function loginFailureMessage(status: number, body: string): string {
+  try {
+    const data = JSON.parse(body);
+    const message = data?.message ?? data?.error ?? data?.detail;
+    if (typeof message === 'string' && message.trim()) return message.trim();
+  } catch {
+    // Not JSON: fall through to the general message.
+  }
+  if (status === 409) return 'An account already uses this email. Sign in with the method you used before.';
+  return "We couldn't sign you in. Please try again.";
+}
 
 // We'll lazy-load the Auth0 SPA SDK to avoid bundling it when auth isn't configured
 let auth0Client: any = null;
@@ -85,6 +105,7 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5259';
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [loginError, setLoginError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   // On mount: handle redirect callback + check existing session
@@ -102,14 +123,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const client = await getAuth0Client();
         if (!client || cancelled) { setIsLoading(false); return; }
 
-        // Log the full URL to debug Auth0 redirects
-        console.log('[Auth] Current URL:', window.location.href);
-
         // Handle Auth0 error responses
         const params = new URLSearchParams(window.location.search);
         if (params.has('error')) {
           console.error('[Auth] Auth0 error:', params.get('error'));
-          console.error('[Auth] Error description:', params.get('error_description'));
+          setLoginError(
+            params.get('error') === 'access_denied'
+              ? 'Sign-in was cancelled or not allowed. Please try again.'
+              : "We couldn't sign you in. Please try again."
+          );
           window.history.replaceState({}, '', window.location.pathname);
         }
 
@@ -146,7 +168,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (cancelled) return;
           if (res.ok) {
             const data = await res.json();
-            console.log('[Auth] Login success:', data);
+            setLoginError(null);
             setUser({
               accountId: data.accountId,
               displayName: data.displayName,
@@ -157,11 +179,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             });
           } else {
             const text = await res.text();
-            console.error('[Auth] Login failed:', res.status, text);
+            console.error('[Auth] Login failed:', res.status);
+            setLoginError(loginFailureMessage(res.status, text));
           }
         }
       } catch (err) {
         console.error('[Auth] Auth init error:', err);
+        if (!cancelled) {
+          setLoginError("We couldn't reach Collections Ultimate to sign you in. Check your internet connection and try again.");
+        }
       } finally {
         if (!cancelled) setIsLoading(false);
       }
@@ -173,12 +199,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const login = useCallback(async () => {
-    console.log('[Auth] login() called, AUTH0_ENABLED:', AUTH0_ENABLED);
-    console.log('[Auth] AUTH0_DOMAIN:', AUTH0_DOMAIN);
-    console.log('[Auth] AUTH0_CLIENT_ID:', AUTH0_CLIENT_ID);
     try {
       const client = await getAuth0Client();
-      console.log('[Auth] login() got client:', !!client);
       if (client) {
         await client.loginWithRedirect();
       } else {
@@ -190,7 +212,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const signup = useCallback(async () => {
-    console.log('[Auth] signup() called');
     try {
       const client = await getAuth0Client();
       if (client) {
@@ -225,7 +246,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(prev => prev ? { ...prev, firstName, lastName, displayName } : prev);
   }, []);
 
-  const needsProfileCompletion = !!user && (!user.firstName || !user.lastName);
+  // Only a first name is needed so family members can tell who is who; the
+  // person can skip the prompt, and it comes back on their next visit.
+  const [profileSkipped, setProfileSkipped] = useState(
+    () => sessionStorage.getItem(PROFILE_SKIP_KEY) === '1'
+  );
+  const skipProfileCompletion = useCallback(() => {
+    sessionStorage.setItem(PROFILE_SKIP_KEY, '1');
+    setProfileSkipped(true);
+  }, []);
+
+  const needsProfileCompletion = !!user && !user.firstName?.trim() && !profileSkipped;
 
   const value: AuthContextValue = {
     user,
@@ -233,10 +264,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isAuthenticated: !!user,
     needsProfileCompletion,
     updateUserProfile,
+    skipProfileCompletion,
     login,
     signup,
     logout,
     getAccessToken,
+    loginError,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

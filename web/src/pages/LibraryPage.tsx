@@ -4,7 +4,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import BookCard from '../components/BookCard.tsx'
 import CardCatalogView from '../components/CardCatalogView.tsx'
 import { Book } from '../api/books'
-import { getItems, getHouseholdLocations, mapSearchResultToBook, softDeleteItem, hardDeleteItem, getUserPreference, setUserPreference, updateItem, createHouseholdLocation, moveItemToHousehold } from '../api/backend'
+import { getItems, friendlyErrorMessage, getHouseholdLocations, mapSearchResultToBook, softDeleteItem, hardDeleteItem, getUserPreference, setUserPreference, updateItem, createHouseholdLocation, moveItemToHousehold } from '../api/backend'
 import { useHousehold } from '../context/HouseholdContext'
 import { useLibrary } from '../context/LibraryContext'
 import { useIsPhone } from '../hooks/useIsPhone'
@@ -359,7 +359,7 @@ function LibraryPage() {
       
       setBooks(mappedBooks)
     } catch (err) {
-      setError('Failed to load books. Is the backend API running on port 5259?')
+      setError(friendlyErrorMessage(err, "We couldn't load your books. Please try again."))
       console.error('Failed to load books:', err)
     } finally {
       setIsLoading(false)
@@ -1217,6 +1217,43 @@ function LibraryPage() {
           <button onClick={loadBooks} className="btn btn-secondary" style={{ marginTop: '1rem' }}>
             Retry
           </button>
+        </div>
+      )}
+
+      {!isLoading && !error && books.length === 0 && (hasActiveFilters || showPreviouslyOwned) && (
+        <div className="empty-state">
+          <div className="empty-state-icon">🔍</div>
+          {showPreviouslyOwned
+            ? <p>No previously owned books.</p>
+            : <><p>No books match your search or filters.</p><p>Try a different search, or clear the filters.</p></>
+          }
+        </div>
+      )}
+
+      {!isLoading && !error && books.length === 0 && !hasActiveFilters && !showPreviouslyOwned && (
+        <div className="empty-state">
+          <div className="empty-state-icon">📚</div>
+          <h2 style={{ margin: '0 0 0.5rem' }}>
+            {selectedLibrary ? `No books in ${selectedLibrary.name} yet` : 'Your library is empty'}
+          </h2>
+          {canEdit ? (
+            <>
+              <p>Add your first book. The quickest way is to scan the barcode on the back cover.</p>
+              <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center', flexWrap: 'wrap', marginTop: '1rem' }}>
+                <button className="btn btn-primary" onClick={() => navigate('/add-book', { state: { openScanner: true } })}>
+                  📷 Scan a barcode
+                </button>
+                <button className="btn btn-secondary" onClick={() => navigate('/add-book')}>
+                  🔎 Search by title or ISBN
+                </button>
+                <button className="btn btn-secondary" onClick={() => navigate('/import')}>
+                  📥 Import a spreadsheet
+                </button>
+              </div>
+            </>
+          ) : (
+            <p>Books added by the owners of this household will show up here.</p>
+          )}
         </div>
       )}
 

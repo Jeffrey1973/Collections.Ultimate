@@ -4,12 +4,15 @@ import './index.css';
 import App from './App.tsx';
 import { AuthProvider } from './context/AuthContext';
 import TokenBridge from './components/TokenBridge';
+import ErrorBoundary from './components/ErrorBoundary';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <AuthProvider>
-      <TokenBridge />
-      <App />
-    </AuthProvider>
+    <ErrorBoundary>
+      <AuthProvider>
+        <TokenBridge />
+        <App />
+      </AuthProvider>
+    </ErrorBoundary>
   </StrictMode>
 );

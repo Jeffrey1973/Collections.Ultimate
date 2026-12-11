@@ -1310,6 +1310,9 @@ app.MapPost("/api/households/{householdId:guid}/items", async (
     var denied = await EnforceWriteAccessAsync(http, accountRepo, ahRepo, householdId, ct);
     if (denied is not null) return denied;
 
+    if (!await LibraryOwnership.AllowsAsync(libraryRepo, request.LibraryId, householdId, ct))
+        return Results.BadRequest(new { error = LibraryOwnership.NotInHouseholdMessage });
+
     // Linking an existing book record onto this shelf must not grant access to someone else's book.
     var callerSub = http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? http.User.FindFirstValue("sub");
     var callerId = await accessLookup.GetAccountIdAsync(callerSub!, ct);
@@ -1412,6 +1415,10 @@ app.MapPost("/api/households/{householdId:guid}/library/books", async (
 {
     var denied = await EnforceWriteAccessAsync(http, accountRepo, ahRepo, householdId, ct);
     if (denied is not null) return denied;
+
+    // Check the library before anything is created, so a refusal leaves nothing behind.
+    if (!await LibraryOwnership.AllowsAsync(libraryRepo, request.Item.LibraryId, householdId, ct))
+        return Results.BadRequest(new { error = LibraryOwnership.NotInHouseholdMessage });
 
     var work = new Work
     {
@@ -1796,6 +1803,7 @@ app.MapPatch("/api/items/{itemId:guid}", async (
     IAccountRepository accountRepo,
     IAccountHouseholdRepository ahRepo,
     SqlConnectionFactory dbFactory,
+    ILibraryRepository libraryRepo,
     CancellationToken ct) =>
 {
     // Get item first to have access to WorkId and HouseholdId for tags
@@ -1806,6 +1814,12 @@ app.MapPatch("/api/items/{itemId:guid}", async (
     // Enforce write access for ReadOnly members
     var denied = await EnforceWriteAccessAsync(http, accountRepo, ahRepo, item.OwnerHouseholdId.Value, ct);
     if (denied is not null) return denied;
+
+    // A book can only move to a library of its own household.
+    var libraryPatch = ToPatchGuid(request.LibraryId);
+    if (libraryPatch.IsSpecified
+        && !await LibraryOwnership.AllowsAsync(libraryRepo, libraryPatch.Value, item.OwnerHouseholdId.Value, ct))
+        return Results.BadRequest(new { error = LibraryOwnership.NotInHouseholdMessage });
 
     // Sync Title/Subtitle from Work into the denormalized LibraryItem columns
     var titlePatch = request.Work is not null ? ToPatchString(request.Work.Title) : PatchField<string>.Unspecified;

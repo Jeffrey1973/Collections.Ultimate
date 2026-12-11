@@ -1,4 +1,5 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import type { ReactNode } from 'react'
+import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom'
 import Layout from './components/Layout.tsx'
 import ProtectedRoute from './components/ProtectedRoute.tsx'
 import EditRoute from './components/EditRoute.tsx'
@@ -23,16 +24,26 @@ import { HouseholdProvider } from './context/HouseholdContext.tsx'
 import { LibraryProvider } from './context/LibraryContext.tsx'
 import { useAuth } from './context/AuthContext.tsx'
 import CompleteProfileModal from './components/CompleteProfileModal.tsx'
+import ErrorBoundary from './components/ErrorBoundary.tsx'
+import NotFoundPage from './pages/NotFoundPage.tsx'
+
+/** Resets the crash screen when the person moves to another page. */
+function PageErrorBoundary({ children }: { children: ReactNode }) {
+  const location = useLocation()
+  return <ErrorBoundary resetKey={location.pathname}>{children}</ErrorBoundary>
+}
 
 function AppContent() {
-  const { needsProfileCompletion, updateUserProfile } = useAuth()
+  const { user, needsProfileCompletion, updateUserProfile, skipProfileCompletion } = useAuth()
 
   // Only inside the signed-in app, so the public pages stay readable.
   const profileModal = needsProfileCompletion && (
     <CompleteProfileModal
+      initialName={user?.displayName ?? ''}
       onComplete={(firstName, lastName, displayName) => {
         updateUserProfile(firstName, lastName, displayName)
       }}
+      onSkip={skipProfileCompletion}
     />
   )
 
@@ -57,6 +68,7 @@ function AppContent() {
             <ProtectedRoute>
               {profileModal}
               <Layout>
+                <PageErrorBoundary>
                 <Routes>
                   <Route path="/" element={<HomePage />} />
                   <Route path="/library" element={<LibraryPage />} />
@@ -69,7 +81,9 @@ function AppContent() {
                   <Route path="/duplicates" element={<EditRoute><DuplicateReviewPage /></EditRoute>} />
                   <Route path="/enrich" element={<EditRoute><BatchEnrichmentPage /></EditRoute>} />
                   <Route path="/account" element={<AccountPage />} />
+                  <Route path="*" element={<NotFoundPage />} />
                 </Routes>
+                </PageErrorBoundary>
               </Layout>
             </ProtectedRoute>
           } />
