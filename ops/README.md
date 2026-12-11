@@ -144,6 +144,7 @@ not a number you assume; it is the number you measured today.
 
 | File | Purpose |
 |---|---|
+| [`run-migration.sh`](run-migration.sh) | Applies database updates on the server: `bash ops/run-migration.sh api/Db/migrations/00NN_*.sql`. Takes a verified backup to `/opt/cu/backups` first and applies nothing if that fails. |
 | [`cu-backup.sh`](cu-backup.sh) | Backup driver — `full` \| `diff` \| `log` \| `uploads`. Verifies every backup, cross-checks cover references, pushes offsite, pings a dead-man's switch. |
 | [`verify.sql`](verify.sql) | Fidelity assertions. Run against two databases and diff. Used for restore drills **and** the Azure SQL cutover. |
 | [`diagnose.sql`](diagnose.sql) | Read-only production profile: real schema, Express headroom, identifier/contributor divergence, malformed JSON blobs, tenancy blast radius. |

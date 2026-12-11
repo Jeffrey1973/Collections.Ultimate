@@ -78,6 +78,25 @@ public sealed class HouseholdPlanStore(SqlConnectionFactory db) : IHouseholdPlan
     }
 }
 
+/// <summary>
+/// Accounts that were on the app before plans began (Account.ComplimentaryFamily, migration 0032)
+/// get a complimentary Family plan on every household they create.
+/// </summary>
+public sealed class ComplimentaryPlanGrant(SqlConnectionFactory db)
+{
+    /// <summary>Call right after the account creates the household. Does nothing for other accounts.</summary>
+    public async Task ApplyAsync(Guid creatorAccountId, Guid householdId, CancellationToken ct)
+    {
+        using var conn = db.Create();
+        await conn.ExecuteAsync(new CommandDefinition("""
+            update dbo.Household
+            set PlanName = N'Family', PlanSource = N'Complimentary', PlanExpiresUtc = null
+            where Id = @HouseholdId
+              and exists (select 1 from dbo.Account where Id = @AccountId and ComplimentaryFamily = 1);
+            """, new { HouseholdId = householdId, AccountId = creatorAccountId }, cancellationToken: ct));
+    }
+}
+
 /// <summary>The household's plan and how much of it is used, as the app shows it.</summary>
 public sealed record HouseholdPlanSummary(string Plan, string? Source, DateTimeOffset? ExpiresUtc, int? BookLimit, int Books);
 
@@ -130,6 +149,7 @@ public static class HouseholdPlanEndpoints
         services.Configure<PlanOptions>(config.GetSection(PlanOptions.SectionName));
         services.AddScoped<IHouseholdPlanStore, HouseholdPlanStore>();
         services.AddScoped<BookLimitGuard>();
+        services.AddScoped<ComplimentaryPlanGrant>();
         services.TryAddSingleton(TimeProvider.System);
         return services;
     }
