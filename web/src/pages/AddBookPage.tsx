@@ -3,7 +3,9 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import BarcodeScanner from '../components/BarcodeScanner'
 import BookSelectionModal from '../components/BookSelectionModal'
 import { searchBookMultiple, Book, type SearchHints } from '../api/books'
-import { createBook, friendlyErrorMessage, mapBookToIngestRequest, getDedupIndex, normalizeTitle, getAllHouseholdLocations, getItems, mapSearchResultToBook, IdentifierType, ContributorRole, SubjectScheme, type CreateBookIngestRequest } from '../api/backend'
+import { createBook, friendlyErrorMessage, mapBookToIngestRequest, getDedupIndex, normalizeTitle, getAllHouseholdLocations, getItems, mapSearchResultToBook, getHouseholdPlan, isBookLimitError, IdentifierType, ContributorRole, SubjectScheme, type CreateBookIngestRequest, type DedupIndex, type HouseholdPlan } from '../api/backend'
+import { addBookLimitLine } from '../api/planRoom'
+import { asIsbn, duplicateReasons } from './addBookHelpers'
 import { useHousehold } from '../context/HouseholdContext'
 import { useLibrary } from '../context/LibraryContext'
 import DuplicateComparison from '../components/DuplicateComparison'
@@ -56,6 +58,19 @@ function AddBookPage() {
   const [searchProgress, setSearchProgress] = useState<{ current: number; total: number; apiName: string } | null>(null)
   const [showRefinements, setShowRefinements] = useState(false)
   const [knownLocations, setKnownLocations] = useState<{id: string, name: string}[]>([])
+  // The household's plan, so the free limit shows before it stops a save (null = unknown or no limit)
+  const [plan, setPlan] = useState<HouseholdPlan | null>(null)
+  // What was last searched or scanned, for "None of these" and an ISBN with no match
+  const lastQueryRef = useRef('')
+  // The library's ISBNs and titles, fetched once and kept up to date as books are added
+  const dedupIndexRef = useRef<DedupIndex | null>(null)
+  const errorRef = useRef<HTMLDivElement | null>(null)
+  // Shown as soon as a lookup finds a book that may already be in the library
+  const [earlyDuplicate, setEarlyDuplicate] = useState<string[] | null>(null)
+  // Set when the person chose to add another copy, so Save doesn't ask again
+  const duplicateAcceptedRef = useRef(false)
+  // The comparison was opened from the early warning: closing it goes back to the form
+  const comparingFromBannerRef = useRef(false)
   
   // Expanded categories state
   const [expandedCategories, setExpandedCategories] = useState<Set<CategoryKey>>(
@@ -74,6 +89,8 @@ function AddBookPage() {
   
   // Form state - initialize with all possible fields
   const [formData, setFormData] = useState<Partial<Book>>(() => emptyForm())
+
+  const limitLine = addBookLimitLine(plan)
 
   // Derived: whether a book has been populated from search results
   const isBookPopulated = !!(formData.title && (formData.title as string).trim())
@@ -111,8 +128,105 @@ function AddBookPage() {
       getAllHouseholdLocations(selectedHousehold.id)
         .then(setKnownLocations)
         .catch(() => {})
+      dedupIndexRef.current = null
+      refreshPlan()
     }
   }, [selectedHousehold])
+
+  // A save error appears at the top of the form, away from the buttons, so bring it into view.
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [error])
+
+  function refreshPlan() {
+    if (!selectedHousehold) return
+    getHouseholdPlan(selectedHousehold.id).then(setPlan).catch(() => setPlan(null))
+  }
+
+  async function loadDedupIndex(): Promise<DedupIndex> {
+    if (!selectedHousehold) return { barcodes: [], normalizedTitles: [], identifiers: [] }
+    if (!dedupIndexRef.current) dedupIndexRef.current = await getDedupIndex(selectedHousehold.id)
+    return dedupIndexRef.current
+  }
+
+  /**
+   * Fills the form from a lookup. The shelf already chosen stays (lookups don't know it), and so
+   * does the ISBN that was scanned when the book site didn't return one. Then checks right away
+   * whether the book is already in the library, rather than waiting for Save.
+   */
+  function applyLookup(book: Partial<Book> & { isbn?: string }) {
+    const scanned = asIsbn(lastQueryRef.current)
+    let filled: Partial<Book> = book
+    setFormData(prev => {
+      filled = {
+        ...book,
+        location: book.location || prev.location,
+        locationId: book.locationId || prev.locationId,
+        isbn: book.isbn || book.isbn13 || book.isbn10 ? book.isbn : (scanned ?? book.isbn),
+      }
+      return filled
+    })
+    if (book.customFields) setCustomFields(book.customFields)
+    setSearchInput('')
+    duplicateAcceptedRef.current = false
+    setEarlyDuplicate(null)
+    // Best effort: if it fails, Save still checks.
+    loadDedupIndex()
+      .then(index => {
+        const reasons = duplicateReasons({ ...book, isbn: filled.isbn }, index)
+        setEarlyDuplicate(reasons.length > 0 ? reasons : null)
+      })
+      .catch(() => {})
+  }
+
+  /** Finds books in the library like this one, for the side-by-side comparison. */
+  async function loadExistingMatches(book: Partial<Book>) {
+    if (!selectedHousehold) return []
+    const isbn = (book.isbn13 || book.isbn || book.isbn10 || '') as string
+    try {
+      // The ISBN finds the exact edition; the title finds other editions of the same book.
+      const byIsbn = isbn ? await getItems(selectedHousehold.id, { q: isbn, take: 5 }) : { items: [] }
+      const byTitle = await getItems(selectedHousehold.id, { q: book.title as string, take: 5 })
+      const seen = new Set<string>()
+      return [...byIsbn.items, ...byTitle.items]
+        .map(item => mapSearchResultToBook(item))
+        .filter(b => (seen.has(b.id) ? false : (seen.add(b.id), true)))
+        .slice(0, 5)
+        .map(b => ({
+          id: b.id,
+          title: b.title,
+          subtitle: b.subtitle,
+          author: b.author,
+          isbn13: b.isbn13 || b.isbn,
+          isbn10: b.isbn10,
+          publisher: b.publisher,
+          publishedDate: b.publishedDate,
+          pageCount: b.pageCount,
+          format: b.format,
+          binding: b.binding,
+          language: b.language,
+          location: b.location,
+          coverImageUrl: b.coverImageUrl,
+          coverImageFallbacks: b.coverImageFallbacks,
+          editionStatement: b.editionStatement,
+        }))
+    } catch {
+      return []
+    }
+  }
+
+  async function compareWithExisting() {
+    if (!earlyDuplicate) return
+    setExistingDuplicates(await loadExistingMatches(formData))
+    setDuplicateMatches(earlyDuplicate)
+    comparingFromBannerRef.current = true
+    setShowDuplicateWarning(true)
+  }
+
+  function addAnotherCopy() {
+    duplicateAcceptedRef.current = true
+    setEarlyDuplicate(null)
+  }
 
   function handleBarcodeScanned(isbn: string) {
     setShowScanner(false)
@@ -121,6 +235,7 @@ function AddBookPage() {
   }
 
   async function handleSearch(query: string) {
+    lastQueryRef.current = query
     setIsLoading(true)
     setError(null)
     setSearchProgress({ current: 0, total: 3, apiName: 'Starting search...' })
@@ -145,19 +260,22 @@ function AddBookPage() {
       if (results && results.length > 0) {
         if (results.length === 1) {
           // Only one result, use it directly
-          setFormData(results[0])
-          setSearchInput('')
-          if (results[0].customFields) {
-            setCustomFields(results[0].customFields)
-          }
+          applyLookup(results[0])
         } else {
           // Multiple results, show selection modal
           setSearchResults(results)
           setShowBookSelection(true)
         }
       } else {
-        setError('No books found. Please try a different search or enter details manually.')
-        setSearchInput('')
+        // Keep what was typed or scanned, so it isn't lost
+        const isbn = asIsbn(query)
+        if (isbn) {
+          setFormData(prev => ({ ...prev, isbn }))
+          setSearchInput('')
+          setError(`We couldn't find a book with ISBN ${isbn}. The ISBN is filled in below, so you can type the title and author yourself.`)
+        } else {
+          setError(`We couldn't find "${query}". Try other words, or fill in the details below.`)
+        }
       }
     } catch (err: any) {
       const errorMsg = err?.message || 'Failed to search. Please try again.'
@@ -171,13 +289,18 @@ function AddBookPage() {
   }
 
   function handleBookSelected(book: Partial<Book> & { isbn?: string }) {
-    setFormData(book)
     setShowBookSelection(false)
     setSearchResults([])
+    applyLookup(book)
+  }
+
+  /** None of the matches is right: close the list and keep the scanned ISBN for typing it in. */
+  function handleEnterManually() {
+    setShowBookSelection(false)
+    setSearchResults([])
+    const isbn = asIsbn(lastQueryRef.current)
+    if (isbn) setFormData(prev => ({ ...prev, isbn }))
     setSearchInput('')
-    if (book.customFields) {
-      setCustomFields(book.customFields)
-    }
   }
 
   function handleSearchSubmit(e: React.FormEvent) {
@@ -252,12 +375,25 @@ function AddBookPage() {
       // Put the book in the library the person is looking at
       if (selectedLibrary) bookRequest.item.libraryId = selectedLibrary.id
       await createBook(bookRequest, selectedHousehold.id)
+      // The new book counts from now on: for duplicates and toward the free limit.
+      const index = dedupIndexRef.current
+      if (index) {
+        for (const id of [finalData.isbn13, finalData.isbn10, finalData.isbn]) {
+          if (typeof id === 'string' && id.trim()) index.identifiers.push(id.trim())
+        }
+        if (finalData.title) index.normalizedTitles.push(normalizeTitle(finalData.title as string))
+      }
+      setPlan(p => (p ? { ...p, books: p.books + 1 } : p))
+      duplicateAcceptedRef.current = false
+      setEarlyDuplicate(null)
       if (scanNextRef.current) {
-        // Stay here, clear the form and open the camera for the next book
+        // Stay here, clear the form and open the camera for the next book. The shelf stays,
+        // since a run of scans is usually one shelf.
         const count = addedCount + 1
+        const shelf = finalData.location ? ` It's on ${finalData.location}, and the next one will be too.` : ''
         setAddedCount(count)
-        setAddedNotice(`Added "${finalData.title}". ${count === 1 ? '1 book' : `${count} books`} added so far. Scan the next one.`)
-        setFormData(emptyForm())
+        setAddedNotice(`Added "${finalData.title}".${shelf} ${count === 1 ? '1 book' : `${count} books`} added so far. Scan the next one.`)
+        setFormData({ ...emptyForm(), location: finalData.location, locationId: finalData.locationId })
         setCustomFields({})
         setSearchInput('')
         window.scrollTo({ top: 0 })
@@ -267,6 +403,7 @@ function AddBookPage() {
       }
     } catch (err) {
       setError(friendlyErrorMessage(err, "We couldn't add this book. Please try again."))
+      if (isBookLimitError(err)) refreshPlan()
       console.error('Failed to add book:', err)
     } finally {
       setIsLoading(false)
@@ -288,66 +425,21 @@ function AddBookPage() {
       return
     }
 
-    // Check for duplicates before saving
-    try {
-      const index = await getDedupIndex(selectedHousehold.id)
-      const matches: string[] = []
-
-      // Check title match
-      const normTitle = normalizeTitle(formData.title as string)
-      if (index.normalizedTitles.includes(normTitle)) {
-        matches.push(`Title "${formData.title}" already exists`)
-      }
-
-      // Check ISBN matches
-      const isbn10 = (formData as any).isbn10 || (formData as any).isbn || ''
-      const isbn13 = (formData as any).isbn13 || ''
-      if (isbn10 && index.identifiers.includes(isbn10)) {
-        matches.push(`ISBN ${isbn10} already exists`)
-      }
-      if (isbn13 && isbn13 !== isbn10 && index.identifiers.includes(isbn13)) {
-        matches.push(`ISBN ${isbn13} already exists`)
-      }
-
-      if (matches.length > 0) {
-        // Fetch existing items matching the title for side-by-side comparison
-        try {
-          const searchResult = await getItems(selectedHousehold.id, {
-            q: formData.title as string,
-            take: 5,
-          })
-          const mapped = searchResult.items.map(item => {
-            const book = mapSearchResultToBook(item)
-            return {
-              id: book.id,
-              title: book.title,
-              subtitle: book.subtitle,
-              author: book.author,
-              isbn13: book.isbn13 || book.isbn,
-              isbn10: book.isbn10,
-              publisher: book.publisher,
-              publishedDate: book.publishedDate,
-              pageCount: book.pageCount,
-              format: book.format,
-              binding: book.binding,
-              language: book.language,
-              location: book.location,
-              coverImageUrl: book.coverImageUrl,
-              coverImageFallbacks: book.coverImageFallbacks,
-              editionStatement: book.editionStatement,
-            }
-          })
-          setExistingDuplicates(mapped)
-        } catch {
-          setExistingDuplicates([])
+    // Check for duplicates before saving, unless the person already chose to add another copy
+    if (!duplicateAcceptedRef.current) {
+      try {
+        const reasons = duplicateReasons(formData, await loadDedupIndex())
+        if (reasons.length > 0) {
+          setExistingDuplicates(await loadExistingMatches(formData))
+          setDuplicateMatches(reasons)
+          comparingFromBannerRef.current = false
+          setShowDuplicateWarning(true)
+          return
         }
-        setDuplicateMatches(matches)
-        setShowDuplicateWarning(true)
-        return
+      } catch (err) {
+        // If the duplicate check fails, save anyway
+        console.warn('Duplicate check failed, proceeding with save:', err)
       }
-    } catch (err) {
-      // If dedup check fails, proceed with save anyway
-      console.warn('Duplicate check failed, proceeding with save:', err)
     }
 
     await saveBook()
@@ -814,6 +906,40 @@ function AddBookPage() {
         </div>
       </form>
 
+      {/* Free limit, shown before it stops a save */}
+      {limitLine && (
+        <div role={limitLine.full ? 'alert' : 'status'} style={{
+          padding: limitLine.low ? '0.75rem 1rem' : '0 0.25rem',
+          marginBottom: '1rem',
+          backgroundColor: limitLine.low ? '#fffbeb' : undefined,
+          border: limitLine.low ? '1px solid #fcd34d' : undefined,
+          borderRadius: '6px',
+          color: limitLine.low ? '#92400e' : '#64748b',
+          fontSize: '0.9rem',
+        }}>
+          {limitLine.text}
+        </div>
+      )}
+
+      {/* Shown as soon as a lookup finds a book that may already be in the library */}
+      {earlyDuplicate && (
+        <div role="alert" style={{
+          padding: '0.85rem 1rem', marginBottom: '1rem', borderRadius: '6px',
+          backgroundColor: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e',
+        }}>
+          <div style={{ fontWeight: 600, marginBottom: '0.25rem' }}>You may already have this book</div>
+          <div style={{ fontSize: '0.9rem', marginBottom: '0.6rem' }}>{earlyDuplicate.join('. ')}.</div>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-secondary" onClick={compareWithExisting}>
+              Compare with yours
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={addAnotherCopy}>
+              Add another copy
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Error Message */}
       {addedNotice && !error && (
         <div role="status" style={{
@@ -829,7 +955,7 @@ function AddBookPage() {
       )}
 
       {error && (
-        <div style={{
+        <div ref={errorRef} role="alert" style={{
           padding: '1rem',
           marginBottom: '1rem',
           backgroundColor: '#fee',
@@ -1043,7 +1169,7 @@ function AddBookPage() {
           type="submit"
           form="add-book-form"
           className="btn btn-primary"
-          disabled={isLoading}
+          disabled={isLoading || limitLine?.full}
           style={{ flex: 1 }}
           onClick={() => { scanNextRef.current = false }}
         >
@@ -1053,7 +1179,7 @@ function AddBookPage() {
           type="submit"
           form="add-book-form"
           className="btn btn-secondary"
-          disabled={isLoading}
+          disabled={isLoading || limitLine?.full}
           onClick={() => { scanNextRef.current = true }}
           title="Save this book and open the camera for the next one"
         >
@@ -1082,6 +1208,7 @@ function AddBookPage() {
         <BookSelectionModal
           books={searchResults}
           onSelect={handleBookSelected}
+          onEnterManually={handleEnterManually}
           onClose={() => {
             setShowBookSelection(false)
             setSearchResults([])
@@ -1097,7 +1224,13 @@ function AddBookPage() {
           matchReasons={duplicateMatches}
           onAddAnyway={() => {
             setShowDuplicateWarning(false)
-            saveBook()
+            if (comparingFromBannerRef.current) {
+              // Opened from the warning after a lookup: go back to the form to finish it
+              addAnotherCopy()
+            } else {
+              duplicateAcceptedRef.current = true
+              saveBook()
+            }
           }}
           onCancel={() => setShowDuplicateWarning(false)}
           onViewExisting={(id) => {

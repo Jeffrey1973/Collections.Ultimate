@@ -51,6 +51,19 @@ interface SavedFilters {
   tag?: string
   subject?: string
   search?: string
+  sort?: LibrarySort
+}
+
+/** The orders the library can be shown in. The server sorts, since the list loads a page at a time. */
+type LibrarySort = 'recent' | 'title' | 'author' | 'shelf'
+const SORT_OPTIONS: { value: LibrarySort; label: string }[] = [
+  { value: 'recent', label: 'Recently added' },
+  { value: 'title', label: 'Title' },
+  { value: 'author', label: 'Author' },
+  { value: 'shelf', label: 'Shelf' },
+]
+function isLibrarySort(v: unknown): v is LibrarySort {
+  return v === 'recent' || v === 'title' || v === 'author' || v === 'shelf'
 }
 
 function loadSavedFilters(): SavedFilters {
@@ -114,6 +127,8 @@ function LibraryPage() {
   const [statusFilter, setStatusFilter] = useState<string>(savedFilters.current.status ?? '')
   const [tagFilter, setTagFilter] = useState<string>(savedFilters.current.tag ?? '')
   const [subjectFilter, setSubjectFilter] = useState<string>(savedFilters.current.subject ?? '')
+  const [sortOrder, setSortOrder] = useState<LibrarySort>(
+    isLibrarySort(savedFilters.current.sort) ? savedFilters.current.sort : 'recent')
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([])
 
   // Count active filters for badge
@@ -263,6 +278,7 @@ function LibraryPage() {
       tag: tagFilter.trim() || undefined,
       subject: subjectFilter.trim() || undefined,
       search: searchQuery || undefined,
+      sort: sortOrder !== 'recent' ? sortOrder : undefined,
     }
     // Only store if there's at least one filter; otherwise remove the key
     const hasAny = Object.values(filters).some(v => v !== undefined)
@@ -282,7 +298,7 @@ function LibraryPage() {
         }
       }, 1000)
     }
-  }, [enrichmentFilter, verifiedFilter, locationFilter, statusFilter, tagFilter, subjectFilter, searchQuery])
+  }, [enrichmentFilter, verifiedFilter, locationFilter, statusFilter, tagFilter, subjectFilter, searchQuery, sortOrder])
 
   // Load filter preferences from API on mount
   useEffect(() => {
@@ -295,6 +311,7 @@ function LibraryPage() {
         if (saved.tag) setTagFilter(saved.tag)
         if (saved.subject) setSubjectFilter(saved.subject)
         if (saved.search) setSearchQuery(saved.search)
+        if (isLibrarySort(saved.sort)) setSortOrder(saved.sort)
         localStorage.setItem(FILTERS_STORAGE_KEY, JSON.stringify(saved))
       }
       filtersLoadedFromApi.current = true
@@ -349,7 +366,7 @@ function LibraryPage() {
   useEffect(() => {
     if (!filtersMountSkipped.current) { filtersMountSkipped.current = true; return }
     if (selectedHousehold && initialLoadDone.current) loadBooks()
-  }, [enrichmentFilter, verifiedFilter, locationFilter, statusFilter, showPreviouslyOwned])
+  }, [enrichmentFilter, verifiedFilter, locationFilter, statusFilter, showPreviouslyOwned, sortOrder])
 
   /** The current search and filters, as the server takes them. */
   function listParams() {
@@ -366,6 +383,7 @@ function LibraryPage() {
       subject: subjectFilter.trim() || undefined,
       // Still-owned and previously owned books are split on the server, so pages stay full.
       ownership: (showPreviouslyOwned ? 'previous' : 'active') as 'active' | 'previous',
+      sort: sortOrder !== 'recent' ? sortOrder : undefined,
     }
   }
 
@@ -563,6 +581,50 @@ function LibraryPage() {
     } finally {
       setIsCreatingLocation(false)
     }
+  }
+
+  /** Clears every filter. Tag and subject search on Enter, so the list reloads once they're cleared. */
+  function clearAllFilters() {
+    const hadTextFilter = tagFilter.trim() !== '' || subjectFilter.trim() !== ''
+    setEnrichmentFilter('all')
+    setVerifiedFilter('all')
+    setLocationFilter('')
+    setStatusFilter('')
+    setTagFilter('')
+    setSubjectFilter('')
+    if (hadTextFilter) requestReload()
+  }
+
+  // The filters in use, each shown as a chip that removes it.
+  const activeFilterChips: { key: string; label: string; remove: () => void }[] = []
+  if (locationFilter) {
+    const name = locationFilter === 'none'
+      ? 'No shelf'
+      : `Shelf: ${locations.find(l => l.id === locationFilter)?.name ?? 'chosen shelf'}`
+    activeFilterChips.push({ key: 'location', label: name, remove: () => setLocationFilter('') })
+  }
+  if (statusFilter) {
+    activeFilterChips.push({ key: 'status', label: `Status: ${statusFilter}`, remove: () => setStatusFilter('') })
+  }
+  if (enrichmentFilter !== 'all') {
+    activeFilterChips.push({
+      key: 'enrichment',
+      label: enrichmentFilter === 'enriched' ? 'Enriched only' : 'Not enriched',
+      remove: () => setEnrichmentFilter('all'),
+    })
+  }
+  if (verifiedFilter !== 'all') {
+    activeFilterChips.push({
+      key: 'verified',
+      label: verifiedFilter === 'verified' ? 'Verified only' : 'Not verified',
+      remove: () => setVerifiedFilter('all'),
+    })
+  }
+  if (tagFilter.trim()) {
+    activeFilterChips.push({ key: 'tag', label: `Tag: ${tagFilter.trim()}`, remove: () => { setTagFilter(''); requestReload() } })
+  }
+  if (subjectFilter.trim()) {
+    activeFilterChips.push({ key: 'subject', label: `Subject: ${subjectFilter.trim()}`, remove: () => { setSubjectFilter(''); requestReload() } })
   }
 
   // ── Batch operations ──────────────────────────────────────────────────────
@@ -850,6 +912,60 @@ function LibraryPage() {
           </div>}
       </form>
 
+      {/* Sort, and the filters in use as chips that remove themselves when tapped */}
+      <div className="library-sort-row" style={{
+        display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem', margin: '-0.25rem 0 1rem',
+      }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem', color: '#475569' }}>
+          Sort by
+          <select
+            value={sortOrder}
+            onChange={(e) => { if (isLibrarySort(e.target.value)) setSortOrder(e.target.value) }}
+            aria-label="Sort books by"
+            style={{
+              padding: '0.35rem 0.5rem', borderRadius: '6px', border: '1px solid #cbd5e1',
+              fontSize: '0.85rem', backgroundColor: 'white', color: '#334155', cursor: 'pointer',
+            }}
+          >
+            {SORT_OPTIONS.map(o => (
+              <option key={o.value} value={o.value}>
+                {o.value === 'recent' && searchQuery.trim() ? 'Best match' : o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {activeFilterChips.map(chip => (
+          <button
+            key={chip.key}
+            type="button"
+            onClick={chip.remove}
+            aria-label={`Remove filter ${chip.label}`}
+            title="Remove this filter"
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: '0.35rem',
+              padding: '0.3rem 0.65rem', borderRadius: '999px',
+              border: '1px solid #93c5fd', backgroundColor: '#eff6ff', color: '#1d4ed8',
+              fontSize: '0.8rem', fontWeight: 500, cursor: 'pointer',
+            }}
+          >
+            {chip.label}
+            <span aria-hidden="true" style={{ fontSize: '0.9rem', lineHeight: 1 }}>✕</span>
+          </button>
+        ))}
+        {activeFilterChips.length > 1 && (
+          <button
+            type="button"
+            onClick={clearAllFilters}
+            style={{
+              background: 'none', border: 'none', color: '#475569', fontSize: '0.8rem',
+              textDecoration: 'underline', cursor: 'pointer', padding: '0.3rem 0.25rem',
+            }}
+          >
+            Clear all
+          </button>
+        )}
+      </div>
+
       {/* Filter Panel */}
       {showFilters && (
         <div style={{
@@ -866,14 +982,7 @@ function LibraryPage() {
             </h3>
             {activeFilterCount > 0 && (
               <button
-                onClick={() => {
-                  setEnrichmentFilter('all')
-                  setVerifiedFilter('all')
-                  setLocationFilter('')
-                  setStatusFilter('')
-                  setTagFilter('')
-                  setSubjectFilter('')
-                }}
+                onClick={clearAllFilters}
                 style={{
                   padding: '0.3rem 0.75rem', borderRadius: '6px',
                   border: '1px solid #fca5a5', backgroundColor: '#fef2f2',
@@ -1060,63 +1169,6 @@ function LibraryPage() {
           <p style={{ marginTop: '0.75rem', fontSize: '0.75rem', color: '#94a3b8', margin: '0.75rem 0 0 0' }}>
             💡 Tip: Add filters to narrow results. Dropdowns apply instantly; press Enter for tag/subject text filters.
           </p>
-        </div>
-      )}
-
-      {/* Active Filter Chips */}
-      {activeFilterCount > 0 && !showFilters && (
-        <div style={{
-          display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.75rem', alignItems: 'center',
-        }}>
-          <span style={{ fontSize: '0.75rem', color: '#94a3b8', fontWeight: 500 }}>Filters:</span>
-          {locationFilter && (
-            <button onClick={() => setLocationFilter('')} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '0.2rem 0.5rem', borderRadius: '12px', border: '1px solid #93c5fd', backgroundColor: '#eff6ff', color: '#2563eb', fontSize: '0.75rem', fontWeight: 500, cursor: 'pointer' }}>
-              📍 {locationFilter === 'none' ? 'No Location' : (locations.find(l => l.id === locationFilter)?.name || 'Location')} ✕
-            </button>
-          )}
-          {statusFilter && (
-            <button onClick={() => setStatusFilter('')} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '0.2rem 0.5rem', borderRadius: '12px', border: '1px solid #93c5fd', backgroundColor: '#eff6ff', color: '#2563eb', fontSize: '0.75rem', fontWeight: 500, cursor: 'pointer' }}>
-              📋 {statusFilter} ✕
-            </button>
-          )}
-          {enrichmentFilter !== 'all' && (
-            <button onClick={() => setEnrichmentFilter('all')} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '0.2rem 0.5rem', borderRadius: '12px', border: '1px solid #93c5fd', backgroundColor: enrichmentFilter === 'enriched' ? '#dcfce7' : '#fef2f2', color: enrichmentFilter === 'enriched' ? '#16a34a' : '#dc2626', fontSize: '0.75rem', fontWeight: 500, cursor: 'pointer' }}>
-              ✦ {enrichmentFilter === 'enriched' ? 'Enriched' : 'Unenriched'} ✕
-            </button>
-          )}
-          {verifiedFilter !== 'all' && (
-            <button onClick={() => setVerifiedFilter('all')} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '0.2rem 0.5rem', borderRadius: '12px', border: '1px solid #93c5fd', backgroundColor: verifiedFilter === 'verified' ? '#dbeafe' : '#fef2f2', color: verifiedFilter === 'verified' ? '#2563eb' : '#dc2626', fontSize: '0.75rem', fontWeight: 500, cursor: 'pointer' }}>
-              ✓ {verifiedFilter === 'verified' ? 'Verified' : 'Unverified'} ✕
-            </button>
-          )}
-          {tagFilter.trim() && (
-            <button onClick={() => { setTagFilter(''); requestReload() }} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '0.2rem 0.5rem', borderRadius: '12px', border: '1px solid #93c5fd', backgroundColor: '#eff6ff', color: '#2563eb', fontSize: '0.75rem', fontWeight: 500, cursor: 'pointer' }}>
-              🏷️ {tagFilter} ✕
-            </button>
-          )}
-          {subjectFilter.trim() && (
-            <button onClick={() => { setSubjectFilter(''); requestReload() }} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '0.2rem 0.5rem', borderRadius: '12px', border: '1px solid #93c5fd', backgroundColor: '#eff6ff', color: '#2563eb', fontSize: '0.75rem', fontWeight: 500, cursor: 'pointer' }}>
-              📚 {subjectFilter} ✕
-            </button>
-          )}
-          <button
-            onClick={() => {
-              setEnrichmentFilter('all')
-              setVerifiedFilter('all')
-              setLocationFilter('')
-              setStatusFilter('')
-              setTagFilter('')
-              setSubjectFilter('')
-            }}
-            style={{
-              padding: '0.2rem 0.5rem', borderRadius: '12px',
-              border: '1px solid #fca5a5', backgroundColor: '#fef2f2',
-              color: '#dc2626', fontSize: '0.75rem', fontWeight: 500,
-              cursor: 'pointer',
-            }}
-          >
-            Clear All
-          </button>
         </div>
       )}
 

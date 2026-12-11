@@ -28,7 +28,8 @@ public sealed class ItemSearchRepository : IItemSearchRepository
         int take,
         int skip,
         CancellationToken ct,
-        ItemOwnership ownership = ItemOwnership.Any)
+        ItemOwnership ownership = ItemOwnership.Any,
+        ItemSort sort = ItemSort.Recent)
     {
         // Split query into individual words for AND matching — each word must match at least one field
         var terms = string.IsNullOrWhiteSpace(query)
@@ -145,6 +146,7 @@ public sealed class ItemSearchRepository : IItemSearchRepository
         // Two steps, so big libraries stay quick: first find the matching books using only their
         // ids and sort keys, and take one page of them; then load the full details for that page
         // alone, rather than sorting thousands of rows with descriptions and notes attached.
+        var (sortColumns, orderBy) = SortSql(sort);
         var sql = $"""
             set nocount on;
             {termSetup}
@@ -154,7 +156,7 @@ public sealed class ItemSearchRepository : IItemSearchRepository
                     i.Id,
                     ws3.SeriesId,
                     coalesce(i.AcquiredOn, cast(i.CreatedUtc as date)) as SortDate,
-                    i.Title as SortTitle
+                    i.Title as SortTitle{sortColumns}
                 from dbo.LibraryItem i
                 left join dbo.WorkSeries ws3 on ws3.WorkId = i.WorkId
                 left join dbo.Series s on s.Id = ws3.SeriesId
@@ -197,17 +199,21 @@ public sealed class ItemSearchRepository : IItemSearchRepository
                      )
                   )
             ),
+            Ordered as
+            (
+                -- Id and SeriesId make the order unique, so paging never repeats or skips a row.
+                select m.Id, m.SeriesId, row_number() over (order by {orderBy}, m.Id, m.SeriesId) as RowNo
+                from Matches m
+            ),
             PageRows as
             (
                 select
                     count(*) over() as TotalCount,
-                    m.Id,
-                    m.SeriesId,
-                    m.SortDate,
-                    m.SortTitle
-                from Matches m
-                -- Id and SeriesId make the order unique, so paging never repeats or skips a row.
-                order by m.SortDate desc, m.SortTitle, m.Id, m.SeriesId
+                    o.Id,
+                    o.SeriesId,
+                    o.RowNo
+                from Ordered o
+                order by o.RowNo
                 offset @Skip rows fetch next @Take rows only
             )
             select
@@ -271,7 +277,7 @@ public sealed class ItemSearchRepository : IItemSearchRepository
             left join dbo.HouseholdLocation hl on hl.Id = i.LocationId
             left join dbo.WorkSeries ws3 on ws3.WorkId = i.WorkId and ws3.SeriesId = pg.SeriesId
             left join dbo.Series s on s.Id = ws3.SeriesId
-            order by pg.SortDate desc, pg.SortTitle, pg.Id, pg.SeriesId;
+            order by pg.RowNo;
             """;
 
         using var conn = _connectionFactory.Create();
@@ -280,6 +286,43 @@ public sealed class ItemSearchRepository : IItemSearchRepository
         var list = rows.ToList();
         var totalCount = list.FirstOrDefault()?.TotalCount ?? 0;
         return new SearchPagedResult(totalCount, list.Select(Map).ToList());
+    }
+
+    /// <summary>
+    /// The extra sort keys a sort needs on each matching book, and the order to page in. Only
+    /// the keys a sort uses are worked out, so the default newest-first list costs nothing more.
+    /// </summary>
+    internal static (string Columns, string OrderBy) SortSql(ItemSort sort)
+    {
+        // "The Hobbit" files under H, as on a library shelf.
+        const string titleKey = """
+            case when m.SortTitle like N'The %' then substring(m.SortTitle, 5, 1000)
+                 when m.SortTitle like N'An %' then substring(m.SortTitle, 4, 1000)
+                 when m.SortTitle like N'A %' then substring(m.SortTitle, 3, 1000)
+                 else m.SortTitle end
+            """;
+        return sort switch
+        {
+            ItemSort.Title => ("", $"{titleKey}, m.SortDate desc"),
+            ItemSort.Author => (
+                """
+                ,
+                                    (select top 1 coalesce(nullif(p.SortName, N''), p.DisplayName)
+                                     from dbo.WorkContributor wc
+                                     inner join dbo.Person p on p.Id = wc.PersonId
+                                     where wc.WorkId = i.WorkId and wc.RoleId = 1
+                                     order by wc.Ordinal) as SortAuthor
+                """,
+                $"case when m.SortAuthor is null then 1 else 0 end, m.SortAuthor, {titleKey}"),
+            ItemSort.Shelf => (
+                """
+                ,
+                                    (select hls.SortOrder from dbo.HouseholdLocation hls where hls.Id = i.LocationId) as SortShelfOrder,
+                                    (select hls.Name from dbo.HouseholdLocation hls where hls.Id = i.LocationId) as SortShelf
+                """,
+                $"case when m.SortShelf is null then 1 else 0 end, m.SortShelfOrder, m.SortShelf, {titleKey}"),
+            _ => ("", "m.SortDate desc, m.SortTitle"),
+        };
     }
 
     public async Task<IReadOnlyList<ItemSearchResult>> GetByIdsAsync(

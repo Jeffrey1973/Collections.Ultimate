@@ -4,9 +4,11 @@ interface BookSelectionModalProps {
   books: Array<Partial<Book> & { isbn?: string }>
   onSelect: (book: Partial<Book> & { isbn?: string }) => void
   onClose: () => void
+  /** None of the matches is right: close the list and type the details in. */
+  onEnterManually?: () => void
 }
 
-export default function BookSelectionModal({ books, onSelect, onClose }: BookSelectionModalProps) {
+export default function BookSelectionModal({ books, onSelect, onClose, onEnterManually }: BookSelectionModalProps) {
   return (
     <div
       style={{
@@ -257,8 +259,19 @@ export default function BookSelectionModal({ books, onSelect, onClose }: BookSel
             borderTop: '1px solid #e2e8f0',
             display: 'flex',
             justifyContent: 'flex-end',
+            gap: '0.5rem',
+            flexWrap: 'wrap',
           }}
         >
+          {onEnterManually && (
+            <button
+              onClick={onEnterManually}
+              className="btn btn-secondary"
+              style={{ padding: '0.75rem 1.5rem', marginRight: 'auto' }}
+            >
+              None of these, I'll type it in
+            </button>
+          )}
           <button
             onClick={onClose}
             className="btn btn-secondary"
