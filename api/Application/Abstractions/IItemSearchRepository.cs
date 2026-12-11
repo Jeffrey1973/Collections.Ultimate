@@ -18,7 +18,8 @@ public interface IItemSearchRepository
         bool? enriched,
         int take,
         int skip,
-        CancellationToken ct);
+        CancellationToken ct,
+        ItemOwnership ownership = ItemOwnership.Any);
 
     /// <summary>Fetch full item data for a list of item IDs (preserves order).</summary>
     Task<IReadOnlyList<ItemSearchResult>> GetByIdsAsync(

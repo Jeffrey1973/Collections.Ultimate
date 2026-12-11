@@ -34,5 +34,7 @@ jobs:
             exit 1
           fi
           echo "No crash-causing errors. Other type warnings: $(grep -c 'error TS' tsc-output.txt || true)"
+      - name: Test
+        run: npm test
       - name: Build
         run: npm run build

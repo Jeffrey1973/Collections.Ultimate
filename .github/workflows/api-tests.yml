@@ -35,4 +35,5 @@ jobs:
           done
           echo "SQL Server did not start"; exit 1
       - name: Test
-        run: dotnet test api/Api.Tests/CollectionsUltimate.Api.Tests.csproj -c Release
+        # The detailed logger prints the library speed test timings in the log.
+        run: dotnet test api/Api.Tests/CollectionsUltimate.Api.Tests.csproj -c Release --logger "console;verbosity=detailed"

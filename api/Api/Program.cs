@@ -303,6 +303,7 @@ app.MapGet("/api/households/{householdId:guid}/items", async (
     string? libraryId,
     string? verified,
     string? enriched,
+    string? ownership,
     int? take,
     int? skip,
     IItemSearchRepository repo,
@@ -319,6 +320,8 @@ app.MapGet("/api/households/{householdId:guid}/items", async (
     // Parse verified/enriched tri-state: "true" | "false" | null (no filter)
     bool? verifiedFilter = verified?.ToLowerInvariant() switch { "true" => true, "false" => false, _ => null };
     bool? enrichedFilter = enriched?.ToLowerInvariant() switch { "true" => true, "false" => false, _ => null };
+    // Ownership (still owned vs previously owned) works in both searches, so it isn't a "filter" here.
+    var ownershipFilter = ItemOwnershipParser.Parse(ownership);
     var hasFilters = tag is not null || subject is not null || barcode is not null
                   || status is not null || locationId is not null || libraryId is not null
                   || verifiedFilter is not null || enrichedFilter is not null;
@@ -327,17 +330,30 @@ app.MapGet("/api/households/{householdId:guid}/items", async (
     // fall back to SQL when Meilisearch is unreachable or when using structured filters.
     if (!string.IsNullOrWhiteSpace(q) && !hasFilters && await meili.IsHealthyAsync(ct))
     {
-        var meiliResult = await meili.SearchAsync(householdId, q, actualTake, actualSkip, ct);
-        if (meiliResult.ItemIds.Count > 0 || actualSkip > 0)
+        MeilisearchSearchResult? meiliResult = null;
+        try
         {
-            // Fetch full item data from SQL for the matched IDs
-            var paged = await repo.GetByIdsAsync(
-                new HouseholdId(householdId), meiliResult.ItemIds, ct);
-            return Results.Ok(new { TotalCount = meiliResult.EstimatedTotalHits, Items = paged });
+            meiliResult = await meili.SearchAsync(householdId, q, actualTake, actualSkip, ct, ownershipFilter);
         }
-        // If Meilisearch returned 0 hits at offset 0, return empty
-        if (meiliResult.ItemIds.Count == 0 && actualSkip == 0)
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // For example, the status filter isn't ready yet just after an update. The SQL search
+            // below gives the same books, just without typo tolerance.
+            app.Logger.LogWarning(ex, "Meilisearch search failed; using the SQL search instead");
+        }
+
+        if (meiliResult is not null)
+        {
+            if (meiliResult.ItemIds.Count > 0 || actualSkip > 0)
+            {
+                // Fetch full item data from SQL for the matched IDs
+                var paged = await repo.GetByIdsAsync(
+                    new HouseholdId(householdId), meiliResult.ItemIds, ct);
+                return Results.Ok(new { TotalCount = meiliResult.EstimatedTotalHits, Items = paged });
+            }
+            // Meilisearch found nothing at the first page
             return Results.Ok(new { TotalCount = 0, Items = Array.Empty<ItemSearchResult>() });
+        }
     }
 
     // Fallback: SQL multi-word AND search
@@ -355,7 +371,8 @@ app.MapGet("/api/households/{householdId:guid}/items", async (
         enrichedFilter,
         actualTake,
         actualSkip,
-        ct);
+        ct,
+        ownershipFilter);
 
     return Results.Ok(new { sqlPaged.TotalCount, Items = sqlPaged.Items });
 }).RequireAuthorization();

@@ -52,8 +52,9 @@ public sealed class MeilisearchService : IMeilisearchService
             "itemMetadata"
         ]);
 
-        // Configure filterable attributes for household scoping
-        await index.UpdateFilterableAttributesAsync(["householdId"]);
+        // Configure filterable attributes: household scoping, and status so a search can
+        // leave out (or show only) Previously Owned books.
+        await index.UpdateFilterableAttributesAsync(["householdId", "status"]);
 
         // Configure sortable attributes
         await index.UpdateSortableAttributesAsync(["title"]);
@@ -105,12 +106,13 @@ public sealed class MeilisearchService : IMeilisearchService
         string query,
         int take,
         int skip,
-        CancellationToken ct)
+        CancellationToken ct,
+        ItemOwnership ownership = ItemOwnership.Any)
     {
         var index = _client.Index(IndexName);
         var result = await index.SearchAsync<SearchDocument>(query, new SearchQuery
         {
-            Filter = $"householdId = \"{householdId}\"",
+            Filter = BuildFilter(householdId, ownership),
             Limit = take,
             Offset = skip,
             Sort = ["title:asc"]
@@ -126,6 +128,21 @@ public sealed class MeilisearchService : IMeilisearchService
             : ids.Count;
 
         return new MeilisearchSearchResult(estimatedTotal, ids);
+    }
+
+    /// <summary>
+    /// The search filter for one household and ownership. NOT keeps books whose status is empty,
+    /// matching the SQL search.
+    /// </summary>
+    public static string BuildFilter(Guid householdId, ItemOwnership ownership)
+    {
+        var household = $"householdId = \"{householdId}\"";
+        return ownership switch
+        {
+            ItemOwnership.Active => household + " AND NOT status IN [\"Previously Owned\", \"Deleted\"]",
+            ItemOwnership.PreviouslyOwned => household + " AND status = \"Previously Owned\"",
+            _ => household,
+        };
     }
 
     public async Task<bool> IsHealthyAsync(CancellationToken ct)

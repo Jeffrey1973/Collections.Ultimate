@@ -928,6 +928,8 @@ export async function getItems(
     libraryId?: string
     verified?: string
     enriched?: string
+    /** 'active' = still owned, 'previous' = Previously Owned only; leave out for every book. */
+    ownership?: 'active' | 'previous'
     take?: number
     skip?: number
   }
@@ -942,6 +944,7 @@ export async function getItems(
   if (params?.libraryId) queryParams.append('libraryId', params.libraryId)
   if (params?.verified) queryParams.append('verified', params.verified)
   if (params?.enriched) queryParams.append('enriched', params.enriched)
+  if (params?.ownership) queryParams.append('ownership', params.ownership)
   if (params?.take !== undefined) queryParams.append('take', params.take.toString())
   if (params?.skip) queryParams.append('skip', params.skip.toString())
 
