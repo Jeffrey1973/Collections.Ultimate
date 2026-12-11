@@ -797,7 +797,8 @@ function LibraryPage() {
       </div>
 
       <form onSubmit={handleSearch} className="search-bar">
-        <div style={{ position: 'relative', flex: 1 }}>
+        {/* Its width is set in index.css, so on phones it can take the whole first row. */}
+        <div className="search-field">
           <input
             ref={searchInputRef}
             type="text"
