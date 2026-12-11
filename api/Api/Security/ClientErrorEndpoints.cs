@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 
 namespace CollectionsUltimate.Api.Security;
 
@@ -13,6 +14,8 @@ public static class ClientErrorEndpoints
 {
     public const int MaxBodyBytes = 16 * 1024;
 
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
     public static IEndpointRouteBuilder MapClientErrorReports(this IEndpointRouteBuilder app)
     {
         app.MapPost("/api/client-errors", async (HttpContext http, ILoggerFactory loggers) =>
@@ -20,10 +23,15 @@ public static class ClientErrorEndpoints
             if (http.Request.ContentLength is > MaxBodyBytes)
                 return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
 
+            // Count the bytes actually read too: a chunked request has no Content-Length
+            var body = await ReadLimitedAsync(http.Request.Body, MaxBodyBytes, http.RequestAborted);
+            if (body is null)
+                return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+
             ClientErrorReport? report;
             try
             {
-                report = await http.Request.ReadFromJsonAsync<ClientErrorReport>(http.RequestAborted);
+                report = JsonSerializer.Deserialize<ClientErrorReport>(body, JsonOptions);
             }
             catch (Exception) when (!http.RequestAborted.IsCancellationRequested)
             {
@@ -38,6 +46,20 @@ public static class ClientErrorEndpoints
             return Results.NoContent();
         }).AllowAnonymous();
         return app;
+    }
+
+    /// <summary>Reads at most <paramref name="limit"/> bytes, or returns null if the body is longer.</summary>
+    public static async Task<byte[]?> ReadLimitedAsync(Stream body, int limit, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[limit + 1];
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var read = await body.ReadAsync(buffer.AsMemory(total), cancellationToken);
+            if (read == 0) break;
+            total += read;
+        }
+        return total > limit ? null : buffer[..total];
     }
 
     /// <summary>

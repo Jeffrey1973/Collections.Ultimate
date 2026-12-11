@@ -49,6 +49,7 @@ export function DialogProvider({ children }: { children: ReactNode }) {
   const nextId = useRef(1)
   const timers = useRef(new Map<number, number>())
   const confirmButtonRef = useRef<HTMLButtonElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
 
   const dismissNotice = useCallback((id: number) => {
     setNotices(current => current.filter(n => n.id !== id))
@@ -84,16 +85,40 @@ export function DialogProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
-  // Escape cancels, and the confirm button gets focus so Enter confirms
+  // While a question is open: the confirm button gets focus so Enter confirms,
+  // Escape cancels, Tab stays inside the dialog, and focus goes back to where
+  // it was when the dialog closes.
+  const isOpen = pending !== null
   useEffect(() => {
-    if (!pending) return
+    if (!isOpen) return
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
     confirmButtonRef.current?.focus()
+
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') answer(false)
+      if (e.key === 'Escape') {
+        answer(false)
+        return
+      }
+      if (e.key !== 'Tab' || !dialogRef.current) return
+      const buttons: HTMLElement[] = Array.from(dialogRef.current.querySelectorAll<HTMLElement>('button'))
+      if (buttons.length === 0) return
+      const first = buttons[0]
+      const last = buttons[buttons.length - 1]
+      const inside = dialogRef.current.contains(document.activeElement)
+      if (e.shiftKey && (document.activeElement === first || !inside)) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
+        e.preventDefault()
+        first.focus()
+      }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [pending, answer])
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      if (previouslyFocused && document.contains(previouslyFocused)) previouslyFocused.focus()
+    }
+  }, [isOpen, answer])
 
   useEffect(() => {
     const active = timers.current
@@ -112,11 +137,13 @@ export function DialogProvider({ children }: { children: ReactNode }) {
       {pending && (
         <div className="app-dialog-overlay" onClick={() => answer(false)}>
           <div
+            ref={dialogRef}
             className="app-dialog"
             role="alertdialog"
             aria-modal="true"
-            aria-labelledby={pending.title ? 'app-dialog-title' : undefined}
-            aria-describedby="app-dialog-message"
+            // With no title, the question itself names the dialog for screen readers
+            aria-labelledby={pending.title ? 'app-dialog-title' : 'app-dialog-message'}
+            aria-describedby={pending.title ? 'app-dialog-message' : undefined}
             onClick={e => e.stopPropagation()}
           >
             {pending.title && <h2 id="app-dialog-title" className="app-dialog-title">{pending.title}</h2>}

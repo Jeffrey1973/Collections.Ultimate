@@ -145,6 +145,41 @@ public class ApiProtectionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_oversized_crash_report_without_a_length_is_refused()
+    {
+        var content = new UnknownLengthContent(new string('x', ClientErrorEndpoints.MaxBodyBytes + 1));
+        var response = await _client.PostAsync("/api/client-errors", content);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.DoesNotContain(_log.Lines, l => l.Contains("Web app error"));
+    }
+
+    [Fact]
+    public async Task Reading_stops_at_the_limit()
+    {
+        using var small = new MemoryStream(Encoding.UTF8.GetBytes("{}"));
+        Assert.Equal(2, (await ClientErrorEndpoints.ReadLimitedAsync(small, 10, default))!.Length);
+
+        using var large = new MemoryStream(new byte[11]);
+        Assert.Null(await ClientErrorEndpoints.ReadLimitedAsync(large, 10, default));
+
+        using var exact = new MemoryStream(new byte[10]);
+        Assert.Equal(10, (await ClientErrorEndpoints.ReadLimitedAsync(exact, 10, default))!.Length);
+    }
+
+    /// <summary>Sends a body the way a chunked request does, with no Content-Length.</summary>
+    private sealed class UnknownLengthContent(string text) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            stream.WriteAsync(Encoding.UTF8.GetBytes(text)).AsTask();
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    [Fact]
     public void Keys_follow_the_signed_in_person_then_the_address()
     {
         var signedIn = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "abc")], "t")) };
