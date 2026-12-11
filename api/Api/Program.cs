@@ -248,6 +248,7 @@ app.MapPost("/api/households", async (
     IHouseholdRepository repo,
     IAccountRepository accountRepo,
     IAccountHouseholdRepository accountHouseholdRepo,
+    ComplimentaryPlanGrant complimentary,
     CancellationToken ct) =>
 {
     var sub = http.User.FindFirstValue(ClaimTypes.NameIdentifier)
@@ -261,6 +262,7 @@ app.MapPost("/api/households", async (
 
     var household = new Household { Name = request.Name };
     await repo.CreateAsync(household, ct);
+    await complimentary.ApplyAsync(account.Id.Value, household.Id.Value, ct);
     // The creator owns the new household, so it shows up in their list.
     await accountHouseholdRepo.AddAsync(account.Id, household.Id, "Owner", ct);
     return Results.Created($"/api/households/{household.Id.Value}", household);
@@ -1096,6 +1098,7 @@ app.MapPost("/api/auth/login", async (
     IHouseholdRepository householdRepo,
     IAccountHouseholdRepository accountHouseholdRepo,
     ILibraryRepository libraryRepo,
+    ComplimentaryPlanGrant complimentary,
     CancellationToken ct) =>
 {
     var sub = http.User.FindFirstValue(ClaimTypes.NameIdentifier)
@@ -1103,7 +1106,7 @@ app.MapPost("/api/auth/login", async (
     if (string.IsNullOrEmpty(sub))
         return Results.Unauthorized();
 
-    var email = http.User.FindFirstValue(ClaimTypes.Email)
+    var email =http.User.FindFirstValue(ClaimTypes.Email)
              ?? http.User.FindFirstValue("email");
     var firstName = http.User.FindFirstValue(ClaimTypes.GivenName)
                  ?? http.User.FindFirstValue("given_name");
@@ -1166,6 +1169,7 @@ app.MapPost("/api/auth/login", async (
             {
                 var defaultHousehold = new Household { Name = $"{account.DisplayName}'s Library" };
                 await householdRepo.CreateAsync(defaultHousehold, ct);
+                await complimentary.ApplyAsync(account.Id.Value, defaultHousehold.Id.Value, ct);
                 await accountHouseholdRepo.AddAsync(account.Id, defaultHousehold.Id, "Owner", ct);
                 var defaultLib = new Library { HouseholdId = defaultHousehold.Id, Name = "Main Library", IsDefault = true };
                 await libraryRepo.CreateAsync(defaultLib, ct);

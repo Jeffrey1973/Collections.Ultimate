@@ -57,6 +57,54 @@ public class HouseholdPlanSqlTests(SqlDatabaseFixture fixture) : IClassFixture<S
         Assert.Equal("Free", plan);
     }
 
+    [SqlFact]
+    public async Task Households_made_by_accounts_from_before_plans_start_on_a_complimentary_family_plan()
+    {
+        var earlyAccount = Guid.NewGuid();
+        var newAccount = Guid.NewGuid();
+        var earlyHome = Guid.NewGuid();
+        var newHome = Guid.NewGuid();
+        await using var conn = new SqlConnection(fixture.ConnectionString);
+        await conn.OpenAsync();
+        await conn.ExecuteAsync("""
+            insert dbo.Account (Id, DisplayName, ComplimentaryFamily) values (@earlyAccount, 'Early', 1);
+            insert dbo.Account (Id, DisplayName) values (@newAccount, 'New');
+            insert dbo.Household (Id, Name) values (@earlyHome, 'Early home'), (@newHome, 'New home');
+            """, new { earlyAccount, newAccount, earlyHome, newHome });
+
+        var grant = new ComplimentaryPlanGrant(new SqlConnectionFactory(fixture.ConnectionString));
+        await grant.ApplyAsync(earlyAccount, earlyHome, CancellationToken.None);
+        await grant.ApplyAsync(newAccount, newHome, CancellationToken.None);
+
+        var store = new HouseholdPlanStore(new SqlConnectionFactory(fixture.ConnectionString));
+        Assert.Equal(new HouseholdPlanRecord("Family", "Complimentary", null), await store.GetAsync(earlyHome, CancellationToken.None));
+        Assert.Equal(new HouseholdPlanRecord("Free", null, null), await store.GetAsync(newHome, CancellationToken.None));
+    }
+
+    [SqlFact]
+    public async Task Running_0032_again_marks_no_new_account()
+    {
+        var account = Guid.NewGuid();
+        await using var conn = new SqlConnection(fixture.ConnectionString);
+        await conn.OpenAsync();
+        await conn.ExecuteAsync("insert dbo.Account (Id, DisplayName) values (@account, 'Later');", new { account });
+
+        await RunMigrationAsync(conn, "0032_account_complimentary_family.sql");
+
+        var marked = await conn.QuerySingleAsync<bool>("select ComplimentaryFamily from dbo.Account where Id = @account", new { account });
+        Assert.False(marked);
+    }
+
+    private static async Task RunMigrationAsync(SqlConnection conn, string file)
+    {
+        var script = await File.ReadAllTextAsync(Path.Combine(FindMigrations(), file));
+        foreach (var batch in System.Text.RegularExpressions.Regex.Split(script, @"^\s*GO\s*;?\s*$",
+                     System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        {
+            if (!string.IsNullOrWhiteSpace(batch)) await conn.ExecuteAsync(batch);
+        }
+    }
+
     private static string FindMigrations()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
