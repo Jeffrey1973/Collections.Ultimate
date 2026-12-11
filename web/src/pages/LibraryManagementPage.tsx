@@ -1,3 +1,4 @@
+import { useDialogs } from '../components/Dialogs'
 import { useState, useEffect, useCallback } from 'react'
 import { useHousehold } from '../context/HouseholdContext'
 import { useLibrary } from '../context/LibraryContext'
@@ -96,6 +97,7 @@ function LibraryCard({
 // ─── Main Page ──────────────────────────────────────────────────────────────
 
 export default function LibraryManagementPage() {
+  const { notify, confirm: confirmDialog } = useDialogs()
   const { selectedHousehold, userRole } = useHousehold()
   const { refreshLibraries } = useLibrary()
   const isOwner = userRole === 'Owner'
@@ -176,14 +178,14 @@ export default function LibraryManagementPage() {
   }
 
   async function handleDeleteLibrary(libId: string) {
-    if (!confirm('Delete this library? All items in it will be removed.')) return
+    if (!(await confirmDialog({ title: 'Delete this library?', message: 'All the books in it will be removed too.', confirmLabel: 'Delete library', danger: true }))) return
     try {
       await deleteLibrary(libId)
       if (selectedLibId === libId) setSelectedLibId(null)
       await loadLibraries()
       await refreshLibraries()
     } catch (err: any) {
-      alert(err.message || 'Failed to delete library')
+      notify(err.message || "We couldn't delete this library. Please try again.")
     }
   }
 
@@ -219,7 +221,7 @@ export default function LibraryManagementPage() {
 
   async function handleRemoveMember(accountId: string) {
     if (!selectedLibId) return
-    if (!confirm('Remove this member from the library?')) return
+    if (!(await confirmDialog({ message: 'Remove this person from the library?', confirmLabel: 'Remove', danger: true }))) return
     try {
       await removeLibraryMember(selectedLibId, accountId)
       await loadMembers()

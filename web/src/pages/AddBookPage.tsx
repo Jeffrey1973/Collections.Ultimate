@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import BarcodeScanner from '../components/BarcodeScanner'
 import BookSelectionModal from '../components/BookSelectionModal'
@@ -21,6 +21,23 @@ const SEARCH_HINT_FIELD_KEYS: string[] = [
   'publisher', 'placeOfPublication', 'publishedDate', 'language', 'categories',
 ]
 
+/** A blank add-book form. */
+function emptyForm(): Partial<Book> {
+  return {
+    title: '',
+    author: '',
+    isbn: '',
+    description: '',
+    publisher: '',
+    publishedDate: '',
+    pageCount: undefined,
+    coverImageUrl: '',
+    language: 'en',
+    subtitle: '',
+    customFields: {},
+  }
+}
+
 function AddBookPage() {
   const navigate = useNavigate()
   const location = useLocation()
@@ -31,6 +48,10 @@ function AddBookPage() {
   const [searchResults, setSearchResults] = useState<Array<Partial<Book> & { isbn?: string }>>([])
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // "Save and scan next": stay on this page after saving and open the camera again
+  const scanNextRef = useRef(false)
+  const [addedNotice, setAddedNotice] = useState<string | null>(null)
+  const [addedCount, setAddedCount] = useState(0)
   const [searchInput, setSearchInput] = useState('')
   const [searchProgress, setSearchProgress] = useState<{ current: number; total: number; apiName: string } | null>(null)
   const [showRefinements, setShowRefinements] = useState(false)
@@ -52,19 +73,7 @@ function AddBookPage() {
   const [newCustomFieldValue, setNewCustomFieldValue] = useState('')
   
   // Form state - initialize with all possible fields
-  const [formData, setFormData] = useState<Partial<Book>>({
-    title: '',
-    author: '',
-    isbn: '',
-    description: '',
-    publisher: '',
-    publishedDate: '',
-    pageCount: undefined,
-    coverImageUrl: '',
-    language: 'en',
-    subtitle: '',
-    customFields: {},
-  })
+  const [formData, setFormData] = useState<Partial<Book>>(() => emptyForm())
 
   // Derived: whether a book has been populated from search results
   const isBookPopulated = !!(formData.title && (formData.title as string).trim())
@@ -243,12 +252,26 @@ function AddBookPage() {
       // Put the book in the library the person is looking at
       if (selectedLibrary) bookRequest.item.libraryId = selectedLibrary.id
       await createBook(bookRequest, selectedHousehold.id)
-      navigate('/library', { state: { refreshTs: Date.now() } })
+      if (scanNextRef.current) {
+        // Stay here, clear the form and open the camera for the next book
+        const count = addedCount + 1
+        setAddedCount(count)
+        setAddedNotice(`Added "${finalData.title}". ${count === 1 ? '1 book' : `${count} books`} added so far. Scan the next one.`)
+        setFormData(emptyForm())
+        setCustomFields({})
+        setSearchInput('')
+        window.scrollTo({ top: 0 })
+        setShowScanner(true)
+      } else {
+        navigate('/library', { state: { refreshTs: Date.now() } })
+      }
     } catch (err) {
       setError(friendlyErrorMessage(err, "We couldn't add this book. Please try again."))
       console.error('Failed to add book:', err)
     } finally {
       setIsLoading(false)
+      // Pressing Enter later should be a plain save unless the button is chosen again
+      scanNextRef.current = false
     }
   }
 
@@ -792,6 +815,19 @@ function AddBookPage() {
       </form>
 
       {/* Error Message */}
+      {addedNotice && !error && (
+        <div role="status" style={{
+          padding: '1rem',
+          marginBottom: '1rem',
+          backgroundColor: '#f0fdf4',
+          border: '1px solid #bbf7d0',
+          borderRadius: '4px',
+          color: '#166534',
+        }}>
+          {addedNotice}
+        </div>
+      )}
+
       {error && (
         <div style={{
           padding: '1rem',
@@ -1009,8 +1045,19 @@ function AddBookPage() {
           className="btn btn-primary"
           disabled={isLoading}
           style={{ flex: 1 }}
+          onClick={() => { scanNextRef.current = false }}
         >
           {isLoading ? 'Adding...' : 'Add Book'}
+        </button>
+        <button
+          type="submit"
+          form="add-book-form"
+          className="btn btn-secondary"
+          disabled={isLoading}
+          onClick={() => { scanNextRef.current = true }}
+          title="Save this book and open the camera for the next one"
+        >
+          Save &amp; scan next
         </button>
         <button
           type="button"

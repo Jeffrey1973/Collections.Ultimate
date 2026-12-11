@@ -1,3 +1,4 @@
+import { useDialogs } from './Dialogs'
 import { useState, useEffect, useCallback } from 'react'
 import {
   getItemTimeline,
@@ -13,6 +14,7 @@ interface ItemTimelineProps {
 }
 
 export default function ItemTimeline({ itemId }: ItemTimelineProps) {
+  const { confirm: confirmDialog } = useDialogs()
   const [events, setEvents] = useState<ItemEventEntry[]>([])
   const [eventTypes, setEventTypes] = useState<ItemEventType[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -68,7 +70,7 @@ export default function ItemTimeline({ itemId }: ItemTimelineProps) {
   }
 
   const handleDeleteEvent = async (eventId: string) => {
-    if (!confirm('Delete this event?')) return
+    if (!(await confirmDialog({ message: 'Delete this event from the book\'s history?', confirmLabel: 'Delete', danger: true }))) return
     try {
       await deleteItemEvent(itemId, eventId)
       setEvents(prev => prev.filter(ev => ev.id !== eventId))

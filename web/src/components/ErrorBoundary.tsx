@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { reportClientError } from '../api/errorReports'
 
 interface ErrorBoundaryProps {
   children: ReactNode
@@ -23,6 +24,7 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('Page crashed:', error, info.componentStack)
+    reportClientError('render', error)
   }
 
   componentDidUpdate(prevProps: ErrorBoundaryProps) {

@@ -51,6 +51,7 @@ builder.Services.AddScoped<IItemEventRepository, ItemEventRepository>();
 builder.Services.AddScoped<ILibraryRepository, LibraryRepository>();
 builder.Services.AddHouseholdAccess();
 builder.Services.AddBookProxy();
+builder.Services.AddApiProtection(o => builder.Configuration.GetSection("RateLimits").Bind(o));
 builder.Services.Configure<BookApiKeys>(builder.Configuration.GetSection(BookApiKeys.SectionName));
 builder.Services.AddAccountDeletion(builder.Configuration);
 builder.Services.AddHouseholdInvites();
@@ -151,6 +152,9 @@ builder.Services.AddAuthorization();
 
 var app = builder.Build();
 
+// Real client addresses (behind Caddy) and a plain message with a log reference for any crash
+app.UseApiErrorHandling();
+
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
@@ -164,6 +168,8 @@ app.UseCors("AllowFrontend");
 
 // Auth middleware (only active when Auth0 is configured)
 app.UseAuthentication();
+// Per-person request limit (needs to know who is signed in, so it comes after authentication)
+app.UseApiRateLimiting();
 app.UseAuthorization();
 
 // Household membership check for every household-scoped /api route (see Security/HouseholdAccessMiddleware.cs)
@@ -196,6 +202,9 @@ app.MapBookProxy();
 
 // ─── Delete my account (see Accounts/AccountDeletionEndpoints.cs) ─────────────
 app.MapAccountDeletion();
+
+// ─── Web app crash reports, written to the server log (see Security/ClientErrorEndpoints.cs) ──
+app.MapClientErrorReports();
 
 // ─── Export a household's books as CSV (see Export/LibraryExportEndpoints.cs) ──
 app.MapLibraryExport();
