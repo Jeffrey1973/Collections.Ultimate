@@ -178,6 +178,30 @@ public class BookProxyEndpointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Key_echoed_by_a_site_never_reaches_the_browser()
+    {
+        var response = await Get("https://api.trove.nla.gov.au/echo-key?q=isbn:1", sub: "echo-reader");
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Contains("apikey", body);
+        Assert.DoesNotContain("server-trove-key", body);
+    }
+
+    [Fact]
+    public async Task Keyed_site_is_never_called_over_plain_http()
+    {
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await Get("http://api2.isbndb.com/ok", sub: "plain-reader")).StatusCode);
+        Assert.Empty(_sites.Requests);
+
+        // A redirect from https down to http is refused before the key is sent again.
+        Assert.Equal(HttpStatusCode.BadGateway,
+            (await Get("https://api2.isbndb.com/redirect-plain", sub: "plain-reader")).StatusCode);
+        Assert.Single(_sites.Requests);
+    }
+
+    [Fact]
     public async Task Only_the_books_part_of_googleapis_is_reachable()
     {
         Assert.Equal(HttpStatusCode.BadRequest,
@@ -213,6 +237,14 @@ public class BookProxyEndpointTests : IAsyncLifetime
                 },
                 "/redirect-out" => Redirect("https://evil.example.com/steal"),
                 "/redirect-in" => Redirect("https://www.loc.gov/ok"),
+                "/redirect-plain" => Redirect("http://api2.isbndb.com/ok"),
+                "/echo-key" => new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                {
+                    // Like Europeana, which sends the key back in its answer.
+                    Content = new StringContent(
+                        $"{{\"apikey\":\"{System.Web.HttpUtility.ParseQueryString(request.RequestUri!.Query)["key"]}\",\"error\":\"bad key\"}}",
+                        System.Text.Encoding.UTF8, "application/json")
+                },
                 "/down" => throw new HttpRequestException("unreachable"),
                 _ => new HttpResponseMessage(HttpStatusCode.NotFound)
             };

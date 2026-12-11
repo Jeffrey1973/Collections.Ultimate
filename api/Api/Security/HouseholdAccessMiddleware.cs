@@ -115,6 +115,20 @@ public sealed class HouseholdAccessMiddleware(RequestDelegate next)
             var role = await lookup.GetRoleAsync(callerId.Value, household, ct);
             if (HouseholdAccessRules.Allows(role, required))
             {
+                // A household route that also names a book record, like tagging a book, needs that
+                // book on this household's shelf, or a member could reach another family's book.
+                // Checked only after membership, so outsiders learn nothing about whose shelf holds what.
+                if (householdId is not null && (workId is not null || editionId is not null))
+                {
+                    var holders = editionId is not null
+                        ? await lookup.GetEditionHouseholdIdsAsync(editionId.Value, ct)
+                        : await lookup.GetWorkHouseholdIdsAsync(workId!.Value, ct);
+                    if (!holders.Contains(householdId.Value))
+                    {
+                        await Deny(context, "You don't have access to this book.");
+                        return;
+                    }
+                }
                 await next(context);
                 return;
             }

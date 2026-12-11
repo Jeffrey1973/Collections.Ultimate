@@ -71,12 +71,13 @@ public sealed class ItemEventRepository : IItemEventRepository
         return rows.ToList();
     }
 
-    public async Task<bool> DeleteAsync(Guid eventId, CancellationToken ct)
+    public async Task<bool> DeleteAsync(ItemId itemId, Guid eventId, CancellationToken ct)
     {
-        const string sql = "DELETE FROM dbo.ItemEvent WHERE Id = @Id";
+        const string sql = "DELETE FROM dbo.ItemEvent WHERE Id = @Id AND ItemId = @ItemId";
 
         using var conn = _connectionFactory.Create();
-        var affected = await conn.ExecuteAsync(sql, new { Id = eventId });
+        var affected = await conn.ExecuteAsync(new CommandDefinition(
+            sql, new { Id = eventId, ItemId = itemId.Value }, cancellationToken: ct));
         return affected > 0;
     }
 }
