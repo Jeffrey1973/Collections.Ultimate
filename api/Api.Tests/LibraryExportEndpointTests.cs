@@ -116,7 +116,8 @@ public class LibraryExportEndpointTests : IAsyncLifetime
 
         public Task<SearchPagedResult> SearchAsync(HouseholdId householdId, LibraryId? libraryId, string? query,
             string? tag, string? subject, string? barcode, string? status, Guid? locationId, bool noLocation,
-            bool? verified, bool? enriched, int take, int skip, CancellationToken ct)
+            bool? verified, bool? enriched, int take, int skip, CancellationToken ct,
+            ItemOwnership ownership = ItemOwnership.Any)
         {
             Calls.Add((libraryId?.Value, skip));
             var count = Math.Max(0, Math.Min(take, Total - skip));

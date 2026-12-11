@@ -218,7 +218,8 @@ public class AccountDeletionEndpointTests : IAsyncLifetime
 
         public Task IndexItemAsync(Guid householdId, ItemSearchResult item, CancellationToken ct) => Task.CompletedTask;
         public Task BulkIndexAsync(Guid householdId, IReadOnlyList<ItemSearchResult> items, CancellationToken ct) => Task.CompletedTask;
-        public Task<MeilisearchSearchResult> SearchAsync(Guid householdId, string query, int take, int skip, CancellationToken ct)
+        public Task<MeilisearchSearchResult> SearchAsync(Guid householdId, string query, int take, int skip, CancellationToken ct,
+            ItemOwnership ownership = ItemOwnership.Any)
             => Task.FromResult(new MeilisearchSearchResult(0, []));
         public Task<bool> IsHealthyAsync(CancellationToken ct) => Task.FromResult(true);
     }

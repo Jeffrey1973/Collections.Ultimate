@@ -1,5 +1,5 @@
 import { useDialogs } from '../components/Dialogs'
-import { useState, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate, useLocation } from 'react-router-dom'
 import BookCard from '../components/BookCard.tsx'
@@ -9,6 +9,9 @@ import { getItems, friendlyErrorMessage, getHouseholdLocations, mapSearchResultT
 import { useHousehold } from '../context/HouseholdContext'
 import { useLibrary } from '../context/LibraryContext'
 import { useIsPhone } from '../hooks/useIsPhone'
+import PhoneBookList from '../components/PhoneBookList'
+import VirtualRows, { useGridColumns } from '../components/VirtualRows'
+import { LIBRARY_PAGE_SIZE, appendPage, collectAllIds, hasMorePages, reloadSize } from './libraryPaging'
 import { FIELD_DEFINITIONS, FIELD_CATEGORIES, type CategoryKey } from '../config/field-config'
 
 // Default fields shown in list/grid/catalog views
@@ -35,6 +38,9 @@ const ALL_DISPLAY_FIELDS: { key: string; label: string; category: CategoryKey }[
 const STORAGE_KEY = 'library_display_fields'
 const FILTERS_STORAGE_KEY = 'library_filters'
 const SCROLL_BOOK_KEY = 'library_scroll_book_id'
+// How many rows were loaded when the reader opened a book, so coming back can load as many
+// and land on that book again.
+const SCROLL_ROWS_KEY = 'library_scroll_rows'
 
 interface SavedFilters {
   enrichment?: 'all' | 'enriched' | 'unenriched'
@@ -70,6 +76,15 @@ function LibraryPage() {
   const isPhone = useIsPhone()
   const [books, setBooks] = useState<Book[]>([])
   const [totalCount, setTotalCount] = useState(0)
+  // Paging: books load 100 at a time as the reader scrolls.
+  const loadSeq = useRef(0)               // newest list request; older answers are ignored
+  const rowsFetched = useRef(0)           // rows received so far (the next page starts here)
+  const loadingMoreRef = useRef(false)
+  const [hasMore, setHasMore] = useState(false)
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const [loadMoreFailed, setLoadMoreFailed] = useState(false)
+  const [previousCount, setPreviousCount] = useState(0)
+  const [restoreIndex, setRestoreIndex] = useState<number | null>(null)
   const savedFilters = useRef(loadSavedFilters())
   const [searchQuery, setSearchQuery] = useState(savedFilters.current.search ?? '')
   const [isLoading, setIsLoading] = useState(true)
@@ -77,6 +92,7 @@ function LibraryPage() {
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list')
+  const gridLayout = useGridColumns()
   const [catalogPopover, setCatalogPopover] = useState<{ bookId: string; rect: DOMRect } | null>(null)
   const catalogTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null)
@@ -136,6 +152,11 @@ function LibraryPage() {
   const [isBatchProcessing, setIsBatchProcessing] = useState(false)
   const [batchProgress, setBatchProgress] = useState<{ done: number; total: number; startedAt: number } | null>(null)
   const [batchLocationSearch, setBatchLocationSearch] = useState('')
+  // Every book an "apply to all" action will touch. Only some books are loaded while scrolling,
+  // so these are gathered from the server when the action opens, not taken from the screen.
+  const [batchIds, setBatchIds] = useState<string[] | null>(null)
+  const [batchIdsFailed, setBatchIdsFailed] = useState(false)
+  const batchSeq = useRef(0)
 
   // Tools dropdown
   const [showToolsMenu, setShowToolsMenu] = useState(false)
@@ -280,22 +301,16 @@ function LibraryPage() {
   const initialLoadDone = useRef(false)
   const pendingScrollRestore = useRef(true)
 
-  // Restore scroll to last-viewed book once after initial book load renders
+  // Coming back from a book: bring that book to the middle of the screen once the first load
+  // is in. The lists draw only the rows near the screen, so this goes by the book's position
+  // in the list rather than looking for its row on the page.
   useLayoutEffect(() => {
     if (!pendingScrollRestore.current || books.length === 0) return
     pendingScrollRestore.current = false
     const bookId = sessionStorage.getItem(SCROLL_BOOK_KEY)
-    if (bookId) {
-      // Wait for DOM to settle then scroll to the book's row
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          const el = document.querySelector(`[data-book-id="${bookId}"]`)
-          if (el) {
-            el.scrollIntoView({ block: 'center', behavior: 'instant' })
-          }
-        })
-      })
-    }
+    if (!bookId) return
+    const index = books.findIndex(b => b.id === bookId)
+    if (index >= 0) setRestoreIndex(index)
   }, [books])
 
   // Re-load whenever the household changes OR when we navigate back to this page
@@ -331,42 +346,115 @@ function LibraryPage() {
   useEffect(() => {
     if (!filtersMountSkipped.current) { filtersMountSkipped.current = true; return }
     if (selectedHousehold && initialLoadDone.current) loadBooks()
-  }, [enrichmentFilter, verifiedFilter, locationFilter, statusFilter])
+  }, [enrichmentFilter, verifiedFilter, locationFilter, statusFilter, showPreviouslyOwned])
 
-  async function loadBooks() {
+  /** The current search and filters, as the server takes them. */
+  function listParams() {
+    const verified = verifiedFilter === 'verified' ? 'true' : verifiedFilter === 'unverified' ? 'false' : undefined
+    const enriched = enrichmentFilter === 'enriched' ? 'true' : enrichmentFilter === 'unenriched' ? 'false' : undefined
+    return {
+      q: searchQuery || undefined,
+      verified,
+      enriched,
+      locationId: locationFilter || undefined,
+      libraryId: selectedLibrary?.id || undefined,
+      status: statusFilter || undefined,
+      tag: tagFilter.trim() || undefined,
+      subject: subjectFilter.trim() || undefined,
+      // Still-owned and previously owned books are split on the server, so pages stay full.
+      ownership: (showPreviouslyOwned ? 'previous' : 'active') as 'active' | 'previous',
+    }
+  }
+
+  /**
+   * Loads the list from the top. `keepLoaded` reloads as many rows as are already showing
+   * (after an edit), so the list doesn't jump back to its first page.
+   */
+  async function loadBooks(options?: { keepLoaded?: boolean }) {
     if (!selectedHousehold) return
-    
+    const seq = ++loadSeq.current
+
+    // Coming back from a book loads as many rows as were showing then, so it's in the list.
+    let take = LIBRARY_PAGE_SIZE
+    if (options?.keepLoaded) {
+      take = reloadSize(rowsFetched.current)
+    } else if (pendingScrollRestore.current && sessionStorage.getItem(SCROLL_BOOK_KEY)) {
+      take = reloadSize(Number(sessionStorage.getItem(SCROLL_ROWS_KEY)))
+    }
+
     try {
       setIsLoading(true)
       setError(null)
-      
-      // Build server-side filter params
-      const verified = verifiedFilter === 'verified' ? 'true' : verifiedFilter === 'unverified' ? 'false' : undefined
-      const enriched = enrichmentFilter === 'enriched' ? 'true' : enrichmentFilter === 'unenriched' ? 'false' : undefined
-      const result = await getItems(selectedHousehold.id, { 
-        q: searchQuery || undefined,
-        verified,
-        enriched,
-        locationId: locationFilter || undefined,
-        libraryId: selectedLibrary?.id || undefined,
-        status: statusFilter || undefined,
-        tag: tagFilter.trim() || undefined,
-        subject: subjectFilter.trim() || undefined,
-        take: 500,
-      })
-      
+      setLoadMoreFailed(false)
+
+      const params = listParams()
+      const [result, previous] = await Promise.all([
+        getItems(selectedHousehold.id, { ...params, take }),
+        // How many previously owned books match, for the button that shows them.
+        params.ownership === 'active'
+          ? getItems(selectedHousehold.id, { ...params, ownership: 'previous', take: 1 })
+              .then(r => r.totalCount)
+              .catch(() => 0)
+          : Promise.resolve<number | null>(null),
+      ])
+      if (seq !== loadSeq.current) return  // a newer search or filter has taken over
+
+      rowsFetched.current = result.items.length
       setTotalCount(result.totalCount)
-      // Map search results to Book objects — the list endpoint now includes tags/subjects
-      const mappedBooks: Book[] = result.items.map(mapSearchResultToBook)
-      
-      setBooks(mappedBooks)
+      setBooks(appendPage<Book>([], result.items.map(mapSearchResultToBook)))
+      setHasMore(hasMorePages(result.items.length, take))
+      setPreviousCount(previous ?? result.totalCount)
     } catch (err) {
+      if (seq !== loadSeq.current) return
       setError(friendlyErrorMessage(err, "We couldn't load your books. Please try again."))
       console.error('Failed to load books:', err)
     } finally {
-      setIsLoading(false)
-      setIsSearching(false)
+      if (seq === loadSeq.current) {
+        setIsLoading(false)
+        setIsSearching(false)
+      }
     }
+  }
+
+  // Reload after the next render, once a just-cleared filter has taken effect (calling
+  // loadBooks straight after setTagFilter('') would still search with the old tag).
+  const [reloadRequest, setReloadRequest] = useState(0)
+  const requestReload = () => setReloadRequest(n => n + 1)
+  useEffect(() => {
+    if (reloadRequest > 0) loadBooks()
+  }, [reloadRequest])
+
+  /** Loads the next page as the reader scrolls toward the end of the list. */
+  async function loadMore() {
+    if (!selectedHousehold || !hasMore || isLoading || loadingMoreRef.current || loadMoreFailed) return
+    const seq = loadSeq.current
+    loadingMoreRef.current = true
+    setIsLoadingMore(true)
+    try {
+      const result = await getItems(selectedHousehold.id, {
+        ...listParams(),
+        take: LIBRARY_PAGE_SIZE,
+        skip: rowsFetched.current,
+      })
+      if (seq !== loadSeq.current) return  // the list was reloaded meanwhile
+      rowsFetched.current += result.items.length
+      setBooks(prev => appendPage(prev, result.items.map(mapSearchResultToBook)))
+      setHasMore(hasMorePages(result.items.length, LIBRARY_PAGE_SIZE))
+      setTotalCount(result.totalCount)
+    } catch (err) {
+      console.error('Failed to load more books:', err)
+      if (seq === loadSeq.current) setLoadMoreFailed(true)
+    } finally {
+      loadingMoreRef.current = false
+      setIsLoadingMore(false)
+    }
+  }
+
+  /** Remembers where the reader was, so coming back from a book lands on it again. */
+  function openBook(bookId: string) {
+    sessionStorage.setItem(SCROLL_BOOK_KEY, bookId)
+    sessionStorage.setItem(SCROLL_ROWS_KEY, String(rowsFetched.current))
+    navigate(`/book/${bookId}`)
   }
 
   function handleSearch(e: React.FormEvent) {
@@ -376,18 +464,16 @@ function LibraryPage() {
     loadBooks()
   }
 
-  // Filter books based on ownership status (Previously Owned/Deleted are client-side; enriched/verified are server-side)
-  const activeBooks = books.filter(b => (b as any).status !== 'Previously Owned' && (b as any).status !== 'Deleted')
-  const previouslyOwned = books.filter(b => (b as any).status === 'Previously Owned')
-  const displayedBooks = showPreviouslyOwned ? previouslyOwned : activeBooks
-  const catalogPopoverBook = catalogPopover ? displayedBooks.find(b => b.id === catalogPopover.bookId) ?? books.find(b => b.id === catalogPopover.bookId) : null
+  // The server returns only still-owned or only previously owned books, as the toggle asks.
+  const displayedBooks = books
+  const catalogPopoverBook = catalogPopover ? books.find(b => b.id === catalogPopover.bookId) ?? null : null
 
   async function handleSoftDelete(bookId: string) {
     try {
       setIsDeleting(true)
       await softDeleteItem(bookId)
       setDeleteTarget(null)
-      loadBooks()
+      loadBooks({ keepLoaded: true })
     } catch (err) {
       console.error('Soft delete failed:', err)
       notify("We couldn't mark this book as previously owned. Please try again.")
@@ -401,7 +487,7 @@ function LibraryPage() {
       setIsDeleting(true)
       await hardDeleteItem(bookId)
       setDeleteTarget(null)
-      loadBooks()
+      loadBooks({ keepLoaded: true })
     } catch (err) {
       console.error('Hard delete failed:', err)
       notify("We couldn't delete this book. Please try again.")
@@ -415,7 +501,7 @@ function LibraryPage() {
       await updateItem(bookId, { locationId })
       setMoveLocationTarget(null)
       setLocationSearch('')
-      loadBooks()
+      loadBooks({ keepLoaded: true })
     } catch (err) {
       console.error('Move to location failed:', err)
       notify("We couldn't move this book to that location. Please try again.")
@@ -426,7 +512,7 @@ function LibraryPage() {
     try {
       await updateItem(bookId, { libraryId })
       setMoveLibraryTarget(null)
-      loadBooks()
+      loadBooks({ keepLoaded: true })
     } catch (err) {
       console.error('Move to library failed:', err)
       notify("We couldn't move this book to that library. Please try again.")
@@ -438,7 +524,7 @@ function LibraryPage() {
       setIsMovingHousehold(true)
       await moveItemToHousehold(bookId, targetHouseholdId)
       setMoveHouseholdTarget(null)
-      loadBooks()
+      loadBooks({ keepLoaded: true })
     } catch (err) {
       console.error('Move to household failed:', err)
       notify(`We couldn't move this book to ${targetName}. Please try again.`)
@@ -464,7 +550,7 @@ function LibraryPage() {
       setNewLocType('shelf')
       setMoveLocationTarget(null)
       setLocationSearch('')
-      loadBooks()
+      loadBooks({ keepLoaded: true })
     } catch (err: any) {
       notify(err.message || "We couldn't add this location. Please try again.")
     } finally {
@@ -474,8 +560,40 @@ function LibraryPage() {
 
   // ── Batch operations ──────────────────────────────────────────────────────
   const hasActiveFilters = activeFilterCount > 0 || searchQuery.trim() !== ''
+  const batchCount = batchIds?.length ?? 0
+  const batchIdList = batchIds ?? []
+  const batchReady = batchIds !== null && batchCount > 0
+  const batchConfirmed = batchReady && batchConfirmText === String(batchCount)
+
+  /** Opens an "apply to all" action and gathers every matching book for it. */
+  async function openBatch(action: 'delete' | 'move-location' | 'move-library') {
+    if (!selectedHousehold) return
+    const seq = ++batchSeq.current
+    const householdId = selectedHousehold.id
+    const params = listParams()
+    setBatchAction(action)
+    setBatchIds(null)
+    setBatchIdsFailed(false)
+    try {
+      const ids = await collectAllIds((skip, take) => getItems(householdId, { ...params, skip, take }))
+      if (seq === batchSeq.current) setBatchIds(ids)
+    } catch (err) {
+      console.error('Failed to gather matching books:', err)
+      if (seq === batchSeq.current) setBatchIdsFailed(true)
+    }
+  }
+
+  /** Shown in an "apply to all" dialog until every matching book has been gathered. */
+  const batchGatherNote = batchIds === null && (
+    <p style={{ color: batchIdsFailed ? '#dc2626' : '#64748b', fontSize: '0.85rem', margin: '0 0 0.75rem' }}>
+      {batchIdsFailed
+        ? "We couldn't gather the matching books. Close this and try again."
+        : 'Finding every matching book…'}
+    </p>
+  )
 
   async function handleBatchSoftDelete(bookIds: string[]) {
+    if (bookIds.length === 0) return
     setIsBatchProcessing(true)
     setBatchProgress({ done: 0, total: bookIds.length, startedAt: Date.now() })
     let failed = 0
@@ -494,6 +612,7 @@ function LibraryPage() {
   }
 
   async function handleBatchHardDelete(bookIds: string[]) {
+    if (bookIds.length === 0) return
     setIsBatchProcessing(true)
     setBatchProgress({ done: 0, total: bookIds.length, startedAt: Date.now() })
     let failed = 0
@@ -512,6 +631,7 @@ function LibraryPage() {
   }
 
   async function handleBatchMoveToLocation(bookIds: string[], locationId: string) {
+    if (bookIds.length === 0) return
     setIsBatchProcessing(true)
     setBatchProgress({ done: 0, total: bookIds.length, startedAt: Date.now() })
     let failed = 0
@@ -530,6 +650,7 @@ function LibraryPage() {
   }
 
   async function handleBatchMoveToLibrary(bookIds: string[], libraryId: string) {
+    if (bookIds.length === 0) return
     setIsBatchProcessing(true)
     setBatchProgress({ done: 0, total: bookIds.length, startedAt: Date.now() })
     let failed = 0
@@ -565,17 +686,19 @@ function LibraryPage() {
       <div className="page-header">
         <h1 className="page-title">My Library</h1>
         <p className="page-subtitle">
-          {searchQuery
-            ? `${activeBooks.length} book${activeBooks.length !== 1 ? 's' : ''} found`
-            : totalCount > activeBooks.length
-              ? `Showing ${activeBooks.length} of ${totalCount.toLocaleString()} book${totalCount !== 1 ? 's' : ''} in your collection`
-              : `${totalCount.toLocaleString()} book${totalCount !== 1 ? 's' : ''} in your collection`}
+          {isLoading && books.length === 0
+            ? 'Loading your collection…'
+            : searchQuery
+              ? `${totalCount.toLocaleString()} book${totalCount !== 1 ? 's' : ''} found`
+              : showPreviouslyOwned
+                ? `${totalCount.toLocaleString()} previously owned book${totalCount !== 1 ? 's' : ''}`
+                : `${totalCount.toLocaleString()} book${totalCount !== 1 ? 's' : ''} in your collection`}
           {activeFilterCount > 0 && (
             <span style={{ marginLeft: '0.5rem', fontSize: '0.8rem', color: '#2563eb', fontWeight: 500 }}>
               ({activeFilterCount} filter{activeFilterCount !== 1 ? 's' : ''} active)
             </span>
           )}
-          {previouslyOwned.length > 0 && (
+          {(previousCount > 0 || showPreviouslyOwned) && (
             <button
               onClick={() => setShowPreviouslyOwned(!showPreviouslyOwned)}
               style={{
@@ -585,7 +708,7 @@ function LibraryPage() {
                 color: showPreviouslyOwned ? '#92400e' : '#64748b', fontWeight: 500,
               }}
             >
-              📦 {previouslyOwned.length} previously owned {showPreviouslyOwned ? '(showing)' : ''}
+              📦 {previousCount.toLocaleString()} previously owned {showPreviouslyOwned ? '(showing)' : ''}
             </button>
           )}
         </p>
@@ -864,7 +987,7 @@ function LibraryPage() {
                 {tagFilter && (
                   <button
                     type="button"
-                    onClick={() => { setTagFilter(''); loadBooks() }}
+                    onClick={() => { setTagFilter(''); requestReload() }}
                     style={{
                       position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)',
                       background: 'none', border: 'none', cursor: 'pointer',
@@ -902,7 +1025,7 @@ function LibraryPage() {
                 {subjectFilter && (
                   <button
                     type="button"
-                    onClick={() => { setSubjectFilter(''); loadBooks() }}
+                    onClick={() => { setSubjectFilter(''); requestReload() }}
                     style={{
                       position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)',
                       background: 'none', border: 'none', cursor: 'pointer',
@@ -947,12 +1070,12 @@ function LibraryPage() {
             </button>
           )}
           {tagFilter.trim() && (
-            <button onClick={() => { setTagFilter(''); loadBooks() }} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '0.2rem 0.5rem', borderRadius: '12px', border: '1px solid #93c5fd', backgroundColor: '#eff6ff', color: '#2563eb', fontSize: '0.75rem', fontWeight: 500, cursor: 'pointer' }}>
+            <button onClick={() => { setTagFilter(''); requestReload() }} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '0.2rem 0.5rem', borderRadius: '12px', border: '1px solid #93c5fd', backgroundColor: '#eff6ff', color: '#2563eb', fontSize: '0.75rem', fontWeight: 500, cursor: 'pointer' }}>
               🏷️ {tagFilter} ✕
             </button>
           )}
           {subjectFilter.trim() && (
-            <button onClick={() => { setSubjectFilter(''); loadBooks() }} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '0.2rem 0.5rem', borderRadius: '12px', border: '1px solid #93c5fd', backgroundColor: '#eff6ff', color: '#2563eb', fontSize: '0.75rem', fontWeight: 500, cursor: 'pointer' }}>
+            <button onClick={() => { setSubjectFilter(''); requestReload() }} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '0.2rem 0.5rem', borderRadius: '12px', border: '1px solid #93c5fd', backgroundColor: '#eff6ff', color: '#2563eb', fontSize: '0.75rem', fontWeight: 500, cursor: 'pointer' }}>
               📚 {subjectFilter} ✕
             </button>
           )}
@@ -1173,11 +1296,11 @@ function LibraryPage() {
           backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px',
         }}>
           <span style={{ fontSize: '0.85rem', color: '#475569', fontWeight: 500 }}>
-            ⚡ <strong>{displayedBooks.length}</strong> book{displayedBooks.length !== 1 ? 's' : ''} match current filters
+            ⚡ <strong>{totalCount.toLocaleString()}</strong> book{totalCount !== 1 ? 's' : ''} match current filters
           </span>
           <div style={{ display: 'flex', gap: '0.5rem', marginLeft: 'auto', flexWrap: 'wrap' }}>
             <button
-              onClick={() => { setBatchAction('move-location'); setBatchLocationSearch('') }}
+              onClick={() => { openBatch('move-location'); setBatchLocationSearch('') }}
               className="btn btn-secondary"
               style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem' }}
             >
@@ -1185,7 +1308,7 @@ function LibraryPage() {
             </button>
             {libraries.length > 1 && (
               <button
-                onClick={() => setBatchAction('move-library')}
+                onClick={() => openBatch('move-library')}
                 className="btn btn-secondary"
                 style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem' }}
               >
@@ -1193,7 +1316,7 @@ function LibraryPage() {
               </button>
             )}
             <button
-              onClick={() => { setBatchAction('delete'); setBatchConfirmText('') }}
+              onClick={() => { openBatch('delete'); setBatchConfirmText('') }}
               className="btn btn-secondary"
               style={{
                 padding: '0.35rem 0.75rem', fontSize: '0.8rem',
@@ -1216,7 +1339,7 @@ function LibraryPage() {
         <div className="empty-state">
           <div className="empty-state-icon">⚠️</div>
           <p>{error}</p>
-          <button onClick={loadBooks} className="btn btn-secondary" style={{ marginTop: '1rem' }}>
+          <button onClick={() => loadBooks()} className="btn btn-secondary" style={{ marginTop: '1rem' }}>
             Retry
           </button>
         </div>
@@ -1292,9 +1415,10 @@ function LibraryPage() {
                   }
                 : undefined}
               onOpen={(book) => {
-                sessionStorage.setItem(SCROLL_BOOK_KEY, book.id)
-                navigate(`/book/${book.id}`)
+                openBook(book.id)
               }}
+              onNearEnd={loadMore}
+              scrollToIndex={restoreIndex}
             />
           )}
 
@@ -1324,11 +1448,11 @@ function LibraryPage() {
 
             return (
               <div style={{ overflowX: 'auto' }}>
+                <div style={{ minWidth: `${minWidth}px` }}>
                 <div style={{
                   display: 'grid',
                   gridTemplateColumns: gridCols,
                   gap: '0',
-                  minWidth: `${minWidth}px`,
                 }}>
                   {/* Header row */}
                   <div style={{ display: 'contents' }}>
@@ -1347,20 +1471,30 @@ function LibraryPage() {
                     ))}
                   </div>
 
-                  {/* Data rows */}
-                  {displayedBooks.map((book) => (
+                </div>
+
+                  {/* Data rows: each row is its own grid with the same columns, and only the
+                      rows near the screen are drawn. */}
+                  <VirtualRows
+                    count={displayedBooks.length}
+                    estimateSize={showCover ? 73 : 50}
+                    getRowKey={(index) => displayedBooks[index].id}
+                    onNearEnd={loadMore}
+                    scrollToIndex={restoreIndex}
+                    renderRow={(index) => {
+                    const book = displayedBooks[index]
+                    return (
                     <div
-                      key={book.id}
+                      data-book-id={book.id}
                       className="library-list-row"
-                      style={{ display: 'contents', cursor: 'pointer' }}
+                      style={{ display: 'grid', gridTemplateColumns: gridCols, cursor: 'pointer' }}
                       onClick={() => {
-                        sessionStorage.setItem(SCROLL_BOOK_KEY, book.id)
-                        navigate(`/book/${book.id}`)
+                        openBook(book.id)
                       }}
                     >
                       {/* Cover */}
                       {showCover && (
-                      <div data-book-id={book.id} style={{ padding: '0.5rem 0.75rem', display: 'flex', alignItems: 'center', borderBottom: '1px solid #f1f5f9', backgroundColor: showPreviouslyOwned ? '#fffbeb' : 'white' }}>
+                      <div style={{ padding: '0.5rem 0.75rem', display: 'flex', alignItems: 'center', borderBottom: '1px solid #f1f5f9', backgroundColor: showPreviouslyOwned ? '#fffbeb' : 'white' }}>
                         {book.coverImageUrl ? (
                           <img
                             src={book.coverImageUrl}
@@ -1560,19 +1694,32 @@ function LibraryPage() {
                         </button>}
                       </div>
                     </div>
-                  ))}
+                    )
+                    }}
+                  />
                 </div>
               </div>
             )
           })()}
 
           {viewMode === 'grid' && (
-            <div className="book-grid">
-              {displayedBooks.map((book) => (
+            <>
+            {/* Empty probe with the grid's own CSS, to read how many columns fit right now. */}
+            <div ref={gridLayout.probeRef} className="book-grid" aria-hidden="true" style={{ height: 0, overflow: 'hidden' }} />
+            <VirtualRows
+              count={Math.ceil(displayedBooks.length / gridLayout.columns)}
+              estimateSize={360}
+              gap={gridLayout.rowGap}
+              overscan={2}
+              nearEndRows={4}
+              onNearEnd={loadMore}
+              scrollToIndex={restoreIndex == null ? null : Math.floor(restoreIndex / gridLayout.columns)}
+              renderRow={(row) => (
+            <div className="book-grid" style={{ gridTemplateColumns: `repeat(${gridLayout.columns}, minmax(0, 1fr))` }}>
+              {displayedBooks.slice(row * gridLayout.columns, (row + 1) * gridLayout.columns).map((book) => (
                 <div key={book.id} style={{ cursor: 'pointer', position: 'relative' }} data-book-id={book.id}>
                   <div onClick={() => {
-                    sessionStorage.setItem(SCROLL_BOOK_KEY, book.id)
-                    navigate(`/book/${book.id}`)
+                    openBook(book.id)
                   }}>
                     <BookCard book={book} displayFields={displayFields} />
                   </div>
@@ -1607,6 +1754,28 @@ function LibraryPage() {
                   </div>
                 </div>
               ))}
+            </div>
+              )}
+            />
+            </>
+          )}
+
+          {/* Next page status: loads by itself while scrolling; a button if it failed. */}
+          {(isLoadingMore || loadMoreFailed) && (
+            <div style={{ padding: '1rem', textAlign: 'center', color: '#64748b', fontSize: '0.9rem' }}>
+              {loadMoreFailed ? (
+                <>
+                  We couldn't load more books.{' '}
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ marginLeft: '0.5rem', padding: '0.35rem 0.75rem', fontSize: '0.85rem' }}
+                    onClick={() => { setLoadMoreFailed(false); setTimeout(loadMore, 0) }}
+                  >
+                    Try again
+                  </button>
+                </>
+              ) : 'Loading more books…'}
             </div>
           )}
         </>
@@ -2058,10 +2227,11 @@ function LibraryPage() {
             {!isBatchProcessing ? (
               <>
                 <h3 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '0.5rem', color: '#dc2626' }}>
-                  ⚠️ Batch Delete — {displayedBooks.length} Book{displayedBooks.length !== 1 ? 's' : ''}
+                  ⚠️ Batch Delete — {batchIds === null ? '' : `${batchCount.toLocaleString()} `}Book{batchCount !== 1 ? 's' : ''}
                 </h3>
+                {batchGatherNote}
                 <p style={{ color: '#64748b', fontSize: '0.9rem', marginBottom: '1rem', lineHeight: 1.6 }}>
-                  This will affect <strong>all {displayedBooks.length} books</strong> matching your current filters.
+                  This will affect <strong>all {batchCount.toLocaleString()} books</strong> matching your current filters.
                   Please choose an action below.
                 </p>
 
@@ -2070,13 +2240,13 @@ function LibraryPage() {
                   padding: '0.75rem 1rem', marginBottom: '1.25rem',
                 }}>
                   <p style={{ fontSize: '0.85rem', color: '#991b1b', fontWeight: 600, margin: 0, marginBottom: '0.5rem' }}>
-                    To confirm, type the number <strong>{displayedBooks.length}</strong> below:
+                    To confirm, type the number <strong>{batchCount}</strong> below:
                   </p>
                   <input
                     type="text"
                     value={batchConfirmText}
                     onChange={e => setBatchConfirmText(e.target.value)}
-                    placeholder={`Type ${displayedBooks.length} to confirm`}
+                    placeholder={batchReady ? `Type ${batchCount} to confirm` : ''}
                     autoFocus
                     style={{
                       width: '100%', padding: '0.5rem 0.75rem', border: '2px solid #fca5a5',
@@ -2090,13 +2260,13 @@ function LibraryPage() {
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                   <button
-                    onClick={() => handleBatchSoftDelete(displayedBooks.map(b => b.id))}
-                    disabled={batchConfirmText !== String(displayedBooks.length)}
+                    onClick={() => handleBatchSoftDelete(batchIdList)}
+                    disabled={!batchConfirmed}
                     style={{
                       padding: '1rem', borderRadius: '8px', border: '2px solid #f59e0b',
-                      backgroundColor: '#fffbeb', cursor: batchConfirmText === String(displayedBooks.length) ? 'pointer' : 'not-allowed',
+                      backgroundColor: '#fffbeb', cursor: batchConfirmed ? 'pointer' : 'not-allowed',
                       textAlign: 'left',
-                      opacity: batchConfirmText === String(displayedBooks.length) ? 1 : 0.5,
+                      opacity: batchConfirmed ? 1 : 0.5,
                     }}
                   >
                     <div style={{ fontWeight: 600, color: '#92400e', marginBottom: '0.25rem' }}>
@@ -2108,20 +2278,20 @@ function LibraryPage() {
                   </button>
 
                   <button
-                    onClick={() => handleBatchHardDelete(displayedBooks.map(b => b.id))}
-                    disabled={batchConfirmText !== String(displayedBooks.length)}
+                    onClick={() => handleBatchHardDelete(batchIdList)}
+                    disabled={!batchConfirmed}
                     style={{
                       padding: '1rem', borderRadius: '8px', border: '2px solid #ef4444',
-                      backgroundColor: '#fef2f2', cursor: batchConfirmText === String(displayedBooks.length) ? 'pointer' : 'not-allowed',
+                      backgroundColor: '#fef2f2', cursor: batchConfirmed ? 'pointer' : 'not-allowed',
                       textAlign: 'left',
-                      opacity: batchConfirmText === String(displayedBooks.length) ? 1 : 0.5,
+                      opacity: batchConfirmed ? 1 : 0.5,
                     }}
                   >
                     <div style={{ fontWeight: 600, color: '#dc2626', marginBottom: '0.25rem' }}>
                       🗑️ Permanently Delete All
                     </div>
                     <div style={{ fontSize: '0.8rem', color: '#b91c1c' }}>
-                      Remove all {displayedBooks.length} books completely. This cannot be undone.
+                      Remove all {batchCount.toLocaleString()} books completely. This cannot be undone.
                     </div>
                   </button>
 
@@ -2186,8 +2356,9 @@ function LibraryPage() {
             {!isBatchProcessing ? (
               <>
                 <h3 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '0.25rem' }}>
-                  📍 Move {displayedBooks.length} Book{displayedBooks.length !== 1 ? 's' : ''} to Location
+                  📍 Move {batchIds === null ? '' : `${batchCount.toLocaleString()} `}Book{batchCount !== 1 ? 's' : ''} to Location
                 </h3>
+                {batchGatherNote}
                 <p style={{ color: '#64748b', fontSize: '0.85rem', marginBottom: '1rem' }}>
                   Choose a location for all books matching current filters.
                 </p>
@@ -2207,7 +2378,7 @@ function LibraryPage() {
 
                 <div style={{ maxHeight: '280px', overflowY: 'auto', marginBottom: '1rem' }}>
                   <button
-                    onClick={() => handleBatchMoveToLocation(displayedBooks.map(b => b.id), '')}
+                    onClick={() => handleBatchMoveToLocation(batchIdList, '')}
                     style={{
                       display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%',
                       padding: '0.6rem 0.75rem', border: 'none', background: 'none',
@@ -2224,7 +2395,7 @@ function LibraryPage() {
                     .map(loc => (
                       <button
                         key={loc.id}
-                        onClick={() => handleBatchMoveToLocation(displayedBooks.map(b => b.id), loc.id)}
+                        onClick={() => handleBatchMoveToLocation(batchIdList, loc.id)}
                         style={{
                           display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%',
                           padding: '0.6rem 0.75rem', border: 'none', background: 'none',
@@ -2304,8 +2475,9 @@ function LibraryPage() {
             {!isBatchProcessing ? (
               <>
                 <h3 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '0.25rem' }}>
-                  📚 Move {displayedBooks.length} Book{displayedBooks.length !== 1 ? 's' : ''} to Library
+                  📚 Move {batchIds === null ? '' : `${batchCount.toLocaleString()} `}Book{batchCount !== 1 ? 's' : ''} to Library
                 </h3>
+                {batchGatherNote}
                 <p style={{ color: '#64748b', fontSize: '0.85rem', marginBottom: '1rem' }}>
                   Choose a library for all books matching current filters.
                 </p>
@@ -2314,7 +2486,7 @@ function LibraryPage() {
                   {libraries.map(lib => (
                     <button
                       key={lib.id}
-                      onClick={() => handleBatchMoveToLibrary(displayedBooks.map(b => b.id), lib.id)}
+                      onClick={() => handleBatchMoveToLibrary(batchIdList, lib.id)}
                       style={{
                         display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%',
                         padding: '0.7rem 0.75rem', border: 'none', background: 'none',
@@ -2381,120 +2553,6 @@ function LibraryPage() {
         </div>
       )}
     </div>
-  )
-}
-
-/**
- * The list view on a phone: one tap-sized row per book with its cover, title and the first
- * two columns the person chose, plus move-to-shelf and move-to-library buttons.
- * Removing a book or moving it to another household is on the book's own page.
- */
-function PhoneBookList({ books, fields, highlight, onOpen, onMoveLocation, onMoveLibrary }: {
-  books: Book[]
-  fields: string[]
-  highlight: boolean
-  onOpen: (book: Book) => void
-  onMoveLocation?: (book: Book, rect: DOMRect) => void
-  onMoveLibrary?: (book: Book, rect: DOMRect) => void
-}) {
-  const text = (value: any): string => {
-    if (value === null || value === undefined || value === '') return ''
-    if (Array.isArray(value)) {
-      return value.map(v => typeof v === 'object' ? (v.text || v.name || '') : v).filter(Boolean).join(', ')
-    }
-    if (typeof value === 'boolean') return value ? 'Yes' : 'No'
-    if (typeof value === 'object') return ''
-    return String(value)
-  }
-
-  const background = highlight ? '#fffbeb' : 'white'
-  const actionStyle: CSSProperties = {
-    width: 44, height: 44, flexShrink: 0, border: 'none', background: 'transparent',
-    fontSize: '1.05rem', cursor: 'pointer', borderRadius: 8,
-  }
-
-  return (
-    <div style={{ background: 'white', borderRadius: 10, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
-      {books.map((book) => {
-        const details = fields.map(f => text((book as any)[f])).filter(Boolean).join(' · ')
-        return (
-          <div key={book.id} style={{ display: 'flex', alignItems: 'center', borderBottom: '1px solid #f1f5f9', background, paddingRight: 4 }}>
-            <button
-              type="button"
-              data-book-id={book.id}
-              onClick={() => onOpen(book)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.75rem',
-                flex: 1,
-                minWidth: 0,
-                minHeight: 72,
-                padding: '0.5rem 0.25rem 0.5rem 0.75rem',
-                border: 'none',
-                background: 'transparent',
-                textAlign: 'left',
-                cursor: 'pointer',
-                font: 'inherit',
-                color: 'inherit',
-              }}
-            >
-              <PhoneCover book={book} />
-              <span style={{ minWidth: 0, flex: 1 }}>
-                <span style={{ display: 'block', fontWeight: 600, fontSize: '0.95rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {book.title}
-                </span>
-                {details && (
-                  <span style={{ display: 'block', fontSize: '0.8rem', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {details}
-                  </span>
-                )}
-              </span>
-            </button>
-            {onMoveLocation && (
-              <button type="button" aria-label={`Move ${book.title} to a shelf`} style={actionStyle}
-                onClick={(e) => onMoveLocation(book, e.currentTarget.getBoundingClientRect())}>
-                📍
-              </button>
-            )}
-            {onMoveLibrary && (
-              <button type="button" aria-label={`Move ${book.title} to another library`} style={actionStyle}
-                onClick={(e) => onMoveLibrary(book, e.currentTarget.getBoundingClientRect())}>
-                📚
-              </button>
-            )}
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
-/** A book's cover that tries each fallback URL in turn and shows a plain box if none loads. */
-function PhoneCover({ book }: { book: Book }) {
-  // Repeated URLs are dropped, since retrying the same address wouldn't fire another error.
-  const candidates = Array.from(
-    new Set([book.coverImageUrl, ...(book.coverImageFallbacks ?? [])].filter((u): u is string => !!u)),
-  )
-  // Keyed by the URL list so a refreshed book with new covers starts again from the first one.
-  return <PhoneCoverImage key={candidates.join('\n')} candidates={candidates} />
-}
-
-function PhoneCoverImage({ candidates }: { candidates: string[] }) {
-  const [index, setIndex] = useState(0)
-  const box: CSSProperties = { width: 40, height: 56, borderRadius: 3, flexShrink: 0, background: '#f1f5f9' }
-
-  if (index >= candidates.length) {
-    return <span aria-hidden="true" style={{ ...box, border: '1px solid #e2e8f0' }} />
-  }
-  return (
-    <img
-      src={candidates[index]}
-      alt=""
-      loading="lazy"
-      onError={() => setIndex(i => i + 1)}
-      style={{ ...box, objectFit: 'cover' }}
-    />
   )
 }
 

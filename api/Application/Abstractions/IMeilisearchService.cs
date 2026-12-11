@@ -25,7 +25,8 @@ public interface IMeilisearchService
         string query,
         int take,
         int skip,
-        CancellationToken ct);
+        CancellationToken ct,
+        ItemOwnership ownership = ItemOwnership.Any);
 
     /// <summary>True if the Meilisearch server is reachable.</summary>
     Task<bool> IsHealthyAsync(CancellationToken ct);

@@ -27,7 +27,8 @@ public sealed class ItemSearchRepository : IItemSearchRepository
         bool? enriched,
         int take,
         int skip,
-        CancellationToken ct)
+        CancellationToken ct,
+        ItemOwnership ownership = ItemOwnership.Any)
     {
         // Split query into individual words for AND matching — each word must match at least one field
         var terms = string.IsNullOrWhiteSpace(query)
@@ -49,6 +50,7 @@ public sealed class ItemSearchRepository : IItemSearchRepository
         parameters.Add("NoLocation", noLocation ? 1 : 0);
         parameters.Add("Verified", verified.HasValue ? (verified.Value ? 1 : 0) : (int?)null);
         parameters.Add("Enriched", enriched.HasValue ? (enriched.Value ? 1 : 0) : (int?)null);
+        parameters.Add("Ownership", (int)ownership);
         parameters.Add("Take", take);
         parameters.Add("Skip", skip);
 
@@ -183,6 +185,10 @@ public sealed class ItemSearchRepository : IItemSearchRepository
               and (@Enriched is null
                    or (@Enriched = 1 and i.MetadataJson like N'%enrichedAt%')
                    or (@Enriched = 0 and (i.MetadataJson is null or i.MetadataJson not like N'%enrichedAt%')))
+              -- Ownership: 1 = still owned (not Previously Owned or Deleted), 2 = Previously Owned only.
+              and (@Ownership = 0
+                   or (@Ownership = 1 and (i.Status is null or i.Status not in (N'Previously Owned', N'Deleted')))
+                   or (@Ownership = 2 and i.Status = N'Previously Owned'))
               {termClauses}
               and (
                     @TagNorm is null
