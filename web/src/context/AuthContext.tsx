@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { isNativeApp } from '../native/platform';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -78,25 +79,46 @@ function loginFailureMessage(status: number, body: string): string {
   return "We couldn't sign you in. Please try again.";
 }
 
-// We'll lazy-load the Auth0 SPA SDK to avoid bundling it when auth isn't configured
-let auth0Client: any = null;
+// We'll lazy-load the Auth0 SPA SDK to avoid bundling it when auth isn't configured.
+// The promise is kept so two callers at once share one client.
+let auth0ClientPromise: Promise<any> | null = null;
 
-async function getAuth0Client() {
-  if (auth0Client) return auth0Client;
-  if (!AUTH0_ENABLED) return null;
+/** Sign-in helpers for the iPhone app, loaded only there. */
+const loadNativeAuth = () => import('../native/nativeAuth');
 
+async function createAuth0Client() {
   const { Auth0Client } = await import('@auth0/auth0-spa-js');
-  auth0Client = new Auth0Client({
+  const native = isNativeApp ? await loadNativeAuth() : null;
+  return new Auth0Client({
     domain: AUTH0_DOMAIN,
     clientId: AUTH0_CLIENT_ID,
     authorizationParams: {
-      redirect_uri: window.location.origin,
+      redirect_uri: native ? await native.nativeCallbackUrl(AUTH0_DOMAIN) : window.location.origin,
       audience: AUTH0_AUDIENCE,
-      scope: 'openid profile email',
+      // The app can't renew a session in a hidden frame the way a browser does,
+      // so it keeps a refresh token instead (offline_access asks Auth0 for one).
+      scope: native ? 'openid profile email offline_access' : 'openid profile email',
     },
     cacheLocation: 'localstorage',
+    useRefreshTokens: !!native,
+    useRefreshTokensFallback: false,
   });
-  return auth0Client;
+}
+
+async function getAuth0Client() {
+  if (!AUTH0_ENABLED) return null;
+  auth0ClientPromise ??= createAuth0Client().catch((err) => {
+    auth0ClientPromise = null;
+    throw err;
+  });
+  return auth0ClientPromise;
+}
+
+/** Login options that open Auth0 in the in-app Safari sheet when running as the iPhone app. */
+async function nativeOpenUrl(): Promise<{ openUrl?: (url: string) => Promise<void> }> {
+  if (!isNativeApp) return {};
+  const { openInAppBrowser } = await loadNativeAuth();
+  return { openUrl: openInAppBrowser };
 }
 
 // ── Provider ───────────────────────────────────────────────────────────────────
@@ -117,6 +139,81 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // Guard against StrictMode double-invocation
     let cancelled = false;
+    let stopListening: (() => void) | null = null;
+
+    /** Signs in to our own server with the Auth0 session, if there is one. */
+    const syncAccount = async (client: any) => {
+      const isAuth = await client.isAuthenticated();
+      console.log('[Auth] isAuthenticated:', isAuth);
+      if (!isAuth) return;
+      let token: string;
+      try {
+        token = await client.getTokenSilently();
+      } catch (err: any) {
+        // An expired session means "signed out", not a connection problem
+        if (['login_required', 'missing_refresh_token', 'invalid_grant'].includes(err?.error)) return;
+        throw err;
+      }
+      console.log('[Auth] Got token, calling /api/auth/login...');
+      // Call our login endpoint to sync account
+      const res = await fetch(`${API_BASE}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+      console.log('[Auth] /api/auth/login response:', res.status, res.statusText);
+      if (cancelled) return;
+      if (res.ok) {
+        const data = await res.json();
+        setLoginError(null);
+        setUser({
+          accountId: data.accountId,
+          displayName: data.displayName,
+          firstName: data.firstName ?? null,
+          lastName: data.lastName ?? null,
+          email: data.email,
+          households: data.households,
+        });
+      } else {
+        const text = await res.text();
+        console.error('[Auth] Login failed:', res.status);
+        setLoginError(loginFailureMessage(res.status, text));
+      }
+    };
+
+    /** In the iPhone app, Auth0 hands the sign-in back by opening the app's own address. */
+    const listenForNativeCallback = async (client: any) => {
+      const native = await loadNativeAuth();
+      const callbackUrl = await native.nativeCallbackUrl(AUTH0_DOMAIN);
+      const stop = await native.onAppUrlOpen(async (url) => {
+        if (!url.startsWith(callbackUrl)) return;
+        const params = new URL(url).searchParams;
+        try {
+          if (params.has('error')) {
+            setLoginError(
+              params.get('error') === 'access_denied'
+                ? 'Sign-in was cancelled or not allowed. Please try again.'
+                : "We couldn't sign you in. Please try again."
+            );
+          } else if (params.has('code') && params.has('state')) {
+            setIsLoading(true);
+            await client.handleRedirectCallback(url);
+            await syncAccount(client);
+          }
+          // Otherwise it's the return from signing out: nothing to do but close the sheet.
+        } catch (err) {
+          console.error('[Auth] Sign-in callback error:', err);
+          if (!cancelled) setLoginError("We couldn't sign you in. Please try again.");
+        } finally {
+          if (!cancelled) setIsLoading(false);
+          await native.closeInAppBrowser();
+        }
+      });
+      if (cancelled) stop();
+      else stopListening = stop;
+    };
 
     const init = async () => {
       try {
@@ -149,40 +246,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           window.history.replaceState({}, '', window.location.pathname);
         }
 
+        if (isNativeApp) await listenForNativeCallback(client);
         if (cancelled) return;
 
-        const isAuth = await client.isAuthenticated();
-        console.log('[Auth] isAuthenticated:', isAuth);
-        if (isAuth) {
-          const token = await client.getTokenSilently();
-          console.log('[Auth] Got token, calling /api/auth/login...');
-          // Call our login endpoint to sync account
-          const res = await fetch(`${API_BASE}/api/auth/login`, {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${token}`,
-              'Content-Type': 'application/json',
-            },
-          });
-          console.log('[Auth] /api/auth/login response:', res.status, res.statusText);
-          if (cancelled) return;
-          if (res.ok) {
-            const data = await res.json();
-            setLoginError(null);
-            setUser({
-              accountId: data.accountId,
-              displayName: data.displayName,
-              firstName: data.firstName ?? null,
-              lastName: data.lastName ?? null,
-              email: data.email,
-              households: data.households,
-            });
-          } else {
-            const text = await res.text();
-            console.error('[Auth] Login failed:', res.status);
-            setLoginError(loginFailureMessage(res.status, text));
-          }
-        }
+        await syncAccount(client);
       } catch (err) {
         console.error('[Auth] Auth init error:', err);
         if (!cancelled) {
@@ -195,14 +262,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     init();
 
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      stopListening?.();
+    };
   }, []);
 
   const login = useCallback(async () => {
     try {
       const client = await getAuth0Client();
       if (client) {
-        await client.loginWithRedirect();
+        await client.loginWithRedirect(await nativeOpenUrl());
       } else {
         console.warn('[Auth] No client returned');
       }
@@ -217,6 +287,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (client) {
         await client.loginWithRedirect({
           authorizationParams: { screen_hint: 'signup' },
+          ...(await nativeOpenUrl()),
         });
       }
     } catch (err) {
@@ -227,7 +298,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = useCallback(async () => {
     const client = await getAuth0Client();
     if (client) {
-      await client.logout({ logoutParams: { returnTo: window.location.origin } });
+      if (isNativeApp) {
+        const native = await loadNativeAuth();
+        await client.logout({
+          logoutParams: { returnTo: await native.nativeCallbackUrl(AUTH0_DOMAIN) },
+          openUrl: native.openInAppBrowser,
+        });
+      } else {
+        await client.logout({ logoutParams: { returnTo: window.location.origin } });
+      }
     }
     setUser(null);
   }, []);

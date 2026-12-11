@@ -58,6 +58,8 @@ services:
       Auth0Management__ClientSecret: "${AUTH0_MGMT_CLIENT_SECRET:-}"
       Cors__AllowedOrigins__0: "https://${DOMAIN}"
       Cors__AllowedOrigins__1: "http://${DOMAIN}"
+      # The iPhone app's pages run at this address on the phone
+      Cors__AllowedOrigins__2: "capacitor://localhost"
       # Book site keys stay on the server; the /proxy endpoint adds them.
       BookApiKeys__GoogleBooks: "${GOOGLE_BOOKS_API_KEY:-}"
       BookApiKeys__Isbndb: "${ISBNDB_API_KEY:-}"

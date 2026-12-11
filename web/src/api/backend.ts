@@ -1,6 +1,20 @@
 // Backend API client for Collections Ultimate
 
+import { webOrigin } from '../native/platform'
+
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5259'
+
+/**
+ * Turns a file address the server gives as a path (an uploaded cover is
+ * /uploads/...) into a full address on the server. In a browser the path would
+ * work as is, but inside the iPhone app it would point at the phone itself.
+ * Full addresses, like covers from other book sites, are left alone.
+ */
+export function serverUrl(url: string | null | undefined): string | undefined {
+  if (!url) return undefined
+  if (!url.startsWith('/') || url.startsWith('//')) return url
+  return `${API_BASE_URL.replace(/\/$/, '')}${url}`
+}
 
 // TODO: Replace with actual householdId from authentication
 const DEV_HOUSEHOLD_ID = '00000000-0000-0000-0000-000000000000' // Replace with real ID
@@ -1014,7 +1028,8 @@ export async function uploadItemCover(itemId: string, file: File): Promise<{ cus
     const err = await response.json().catch(() => ({ message: 'Upload failed' }))
     throw new Error(err.message || 'Upload failed')
   }
-  return response.json()
+  const result = await response.json()
+  return { ...result, customCoverUrl: serverUrl(result.customCoverUrl) ?? result.customCoverUrl }
 }
 
 /**
@@ -1356,7 +1371,7 @@ export function mapSearchResultToBook(item: ItemSearchResponse): any {
 
   // Build ordered list of all possible cover URLs (custom cover takes top priority)
   const coverCandidates: string[] = [
-    item.customCoverUrl,
+    serverUrl(item.customCoverUrl),
     item.coverImageUrl,
     editionMetadata.coverImageUrl,
     editionMetadata.coverImageMedium,
@@ -1384,7 +1399,7 @@ export function mapSearchResultToBook(item: ItemSearchResponse): any {
     originalTitle: item.originalTitle || workMetadata.originalTitle,
     coverImageUrl,
     coverImageFallbacks,
-    customCoverUrl: item.customCoverUrl || undefined,
+    customCoverUrl: serverUrl(item.customCoverUrl),
     description: item.workDescription,
     publisher: item.publisher,
     publishedDate: item.publishedYear ? `${item.publishedYear}` : undefined,
@@ -1713,7 +1728,7 @@ export function mapItemResponseToBook(item: ItemResponse): any {
 
   // Build ordered list of all possible cover URLs (custom cover takes top priority)
   const coverCandidates2: string[] = [
-    item.customCoverUrl,
+    serverUrl(item.customCoverUrl),
     item.edition?.coverImageUrl,
     editionMetadata.coverImageUrl,
     editionMetadata.coverImageMedium,
@@ -1740,7 +1755,7 @@ export function mapItemResponseToBook(item: ItemResponse): any {
     originalTitle: item.work?.originalTitle || workMetadata.originalTitle,
     coverImageUrl,
     coverImageFallbacks,
-    customCoverUrl: item.customCoverUrl || undefined,
+    customCoverUrl: serverUrl(item.customCoverUrl),
     description,
     publisher,
     publishedDate: publishedYear ? `${publishedYear}` : undefined,
@@ -2313,7 +2328,8 @@ export type InviteAcceptResult =
 
 /** The address someone opens to join, built from the secret the server returns once. */
 export function inviteLinkUrl(token: string): string {
-  return `${window.location.origin}/invite/${token}`
+  // The website's address, also from inside the iPhone app
+  return `${webOrigin()}/invite/${token}`
 }
 
 /** Owner only: makes a one-time link that lets the person who opens it join with `role`. */

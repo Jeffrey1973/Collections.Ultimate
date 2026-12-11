@@ -1,16 +1,42 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
-export default defineConfig(({ mode }) => ({
-  // Production builds drop console.log/info/debug (they can show account
-  // details in a shared browser); console.warn and console.error stay.
-  esbuild: mode === 'production'
+/**
+ * The iPhone app build (`npm run build:ios`, mode "ios") runs at
+ * capacitor://localhost, so every server address must be a full https address,
+ * and a missing one should stop the build rather than ship an app that can't
+ * reach the server. Values come from web/.env.ios (see .env.ios.example).
+ */
+function checkIosEnv(mode: string) {
+  const env = loadEnv(mode, process.cwd(), 'VITE_')
+  const missing = ['VITE_API_BASE_URL', 'VITE_PROXY_URL', 'VITE_AUTH0_DOMAIN', 'VITE_AUTH0_CLIENT_ID', 'VITE_AUTH0_AUDIENCE']
+    .filter(key => !env[key]?.trim())
+  if (missing.length) {
+    throw new Error(`The iPhone app build needs ${missing.join(', ')}. Copy web/.env.ios.example to web/.env.ios and fill it in.`)
+  }
+  for (const key of ['VITE_API_BASE_URL', 'VITE_PROXY_URL']) {
+    if (!env[key].startsWith('https://')) {
+      throw new Error(`${key} must be the server's full https address for the iPhone app, for example https://example.com`)
+    }
+  }
+}
+
+export default defineConfig(({ command, mode }) => {
+  const isIosApp = mode === 'ios'
+  if (isIosApp && command === 'build') checkIosEnv(mode)
+
+  return {
+  // Builds drop console.log/info/debug (they can show account details in a
+  // shared browser); console.warn and console.error stay.
+  esbuild: command === 'build'
     ? { pure: ['console.log', 'console.info', 'console.debug'] }
     : undefined,
   plugins: [
     react(),
-    VitePWA({
+    // The iPhone app ships its files inside the app, so it has no use for the
+    // website's offline service worker (and iOS doesn't run one there).
+    !isIosApp && VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg', 'apple-touch-icon.png', 'favicon-32.png'],
       manifest: {
@@ -59,4 +85,5 @@ export default defineConfig(({ mode }) => ({
     port: 5173,
     open: true
   }
-}))
+  }
+})
