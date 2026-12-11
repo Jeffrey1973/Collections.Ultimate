@@ -54,6 +54,8 @@ public sealed class ItemSearchRepository : IItemSearchRepository
         parameters.Add("Take", take);
         parameters.Add("Skip", skip);
 
+        // Each word must match at least one field. Item columns are checked directly; the book's
+        // record, edition, place, authors, tags, subjects and ISBNs are each one small lookup.
         var termClauses = new System.Text.StringBuilder();
         for (int idx = 0; idx < terms.Length; idx++)
         {
@@ -62,29 +64,51 @@ public sealed class ItemSearchRepository : IItemSearchRepository
             termClauses.AppendLine($"""
               and (
                     i.Title like {paramName}
-                 or w.Title like {paramName}
-                 or a.Authors like {paramName}
                  or i.Barcode like {paramName}
                  or i.Subtitle like {paramName}
                  or i.Notes like {paramName}
-                 or hl.Name like {paramName}
                  or i.Status like {paramName}
                  or i.Condition like {paramName}
                  or i.ReadStatus like {paramName}
-                 or w.Description like {paramName}
-                 or w.OriginalTitle like {paramName}
-                 or w.Language like {paramName}
-                 or w.MetadataJson like {paramName}
-                 or e.Publisher like {paramName}
-                 or cast(e.PublishedYear as varchar) like {paramName}
-                 or e.Format like {paramName}
-                 or e.Binding like {paramName}
-                 or e.EditionStatement like {paramName}
-                 or e.PlaceOfPublication like {paramName}
-                 or e.Language like {paramName}
-                 or e.MetadataJson like {paramName}
-                 or i.MetadataJson like {paramName}
                  or s.Name like {paramName}
+                 or i.MetadataJson like {paramName}
+                 or exists (
+                      select 1
+                      from dbo.Work w
+                      where w.Id = i.WorkId
+                        and (   w.Title like {paramName}
+                             or w.OriginalTitle like {paramName}
+                             or w.Language like {paramName}
+                             or w.Description like {paramName}
+                             or w.MetadataJson like {paramName})
+                 )
+                 or exists (
+                      select 1
+                      from dbo.WorkContributor wc
+                      inner join dbo.Person p on p.Id = wc.PersonId
+                      where wc.WorkId = i.WorkId
+                        and wc.RoleId = 1
+                        and p.DisplayName like {paramName}
+                 )
+                 or exists (
+                      select 1
+                      from dbo.Edition e
+                      where e.Id = i.EditionId
+                        and (   e.Publisher like {paramName}
+                             or cast(e.PublishedYear as varchar) like {paramName}
+                             or e.Format like {paramName}
+                             or e.Binding like {paramName}
+                             or e.EditionStatement like {paramName}
+                             or e.PlaceOfPublication like {paramName}
+                             or e.Language like {paramName}
+                             or e.MetadataJson like {paramName})
+                 )
+                 or exists (
+                      select 1
+                      from dbo.HouseholdLocation hl
+                      where hl.Id = i.LocationId
+                        and hl.Name like {paramName}
+                 )
                  or exists (
                       select 1
                       from dbo.WorkTag wt
@@ -109,19 +133,74 @@ public sealed class ItemSearchRepository : IItemSearchRepository
             """);
         }
 
+        // Two steps, so big libraries stay quick: first find the matching books using only their
+        // ids and sort keys, and take one page of them; then load the full details for that page
+        // alone. Sorting thousands of rows with descriptions and notes attached was the slow part.
         var sql = $"""
-            with Authors as
+            with Matches as
             (
                 select
-                    wc.WorkId,
-                    string_agg(cast(p.DisplayName as nvarchar(max)), N', ') within group (order by wc.Ordinal) as Authors
-                from dbo.WorkContributor wc
-                inner join dbo.Person p on p.Id = wc.PersonId
-                where wc.RoleId = 1
-                group by wc.WorkId
+                    i.Id,
+                    ws3.SeriesId,
+                    coalesce(i.AcquiredOn, cast(i.CreatedUtc as date)) as SortDate,
+                    i.Title as SortTitle
+                from dbo.LibraryItem i
+                left join dbo.WorkSeries ws3 on ws3.WorkId = i.WorkId
+                left join dbo.Series s on s.Id = ws3.SeriesId
+                where i.HouseholdId = @HouseholdId
+                  and (@LibraryId is null or i.LibraryId = @LibraryId)
+                  and (@Barcode is null or i.Barcode = @Barcode)
+                  and (@Status is null or i.Status = @Status)
+                  and (@NoLocation = 0 or i.LocationId is null)
+                  and (@Location is null or i.LocationId = @Location)
+                  and (@Verified is null
+                       or (@Verified = 1 and i.MetadataJson like N'%inventoryVerifiedDate%')
+                       or (@Verified = 0 and (i.MetadataJson is null or i.MetadataJson not like N'%inventoryVerifiedDate%')))
+                  and (@Enriched is null
+                       or (@Enriched = 1 and i.MetadataJson like N'%enrichedAt%')
+                       or (@Enriched = 0 and (i.MetadataJson is null or i.MetadataJson not like N'%enrichedAt%')))
+                  -- Ownership: 1 = still owned (not Previously Owned or Deleted), 2 = Previously Owned only.
+                  and (@Ownership = 0
+                       or (@Ownership = 1 and (i.Status is null or i.Status not in (N'Previously Owned', N'Deleted')))
+                       or (@Ownership = 2 and i.Status = N'Previously Owned'))
+                  {termClauses}
+                  and (
+                        @TagNorm is null
+                     or exists (
+                            select 1
+                            from dbo.WorkTag wt
+                            inner join dbo.Tag t on t.Id = wt.TagId
+                            where wt.WorkId = i.WorkId
+                              and t.HouseholdId = @HouseholdId
+                              and t.NormalizedName = @TagNorm
+                     )
+                  )
+                  and (
+                        @SubjectNorm is null
+                     or exists (
+                            select 1
+                            from dbo.WorkSubject ws
+                            inner join dbo.SubjectHeading sh on sh.Id = ws.SubjectHeadingId
+                            where ws.WorkId = i.WorkId
+                              and sh.NormalizedText = @SubjectNorm
+                     )
+                  )
+            ),
+            PageRows as
+            (
+                select
+                    count(*) over() as TotalCount,
+                    m.Id,
+                    m.SeriesId,
+                    m.SortDate,
+                    m.SortTitle
+                from Matches m
+                -- Id and SeriesId make the order unique, so paging never repeats or skips a row.
+                order by m.SortDate desc, m.SortTitle, m.Id, m.SeriesId
+                offset @Skip rows fetch next @Take rows only
             )
             select
-                count(*) over() as TotalCount,
+                pg.TotalCount,
                 i.Id as ItemId,
                 i.WorkId,
                 i.EditionId,
@@ -166,54 +245,22 @@ public sealed class ItemSearchRepository : IItemSearchRepository
                 (select string_agg(cast(cast(ei.IdentifierTypeId as varchar) + N':' + ei.Value as nvarchar(max)), N'||') from dbo.EditionIdentifier ei where ei.EditionId = i.EditionId) as Identifiers,
                 s.Name as SeriesName,
                 ws3.VolumeNumber
-            from dbo.LibraryItem i
+            from PageRows pg
+            inner join dbo.LibraryItem i on i.Id = pg.Id
             inner join dbo.Work w on w.Id = i.WorkId
-            left join Authors a on a.WorkId = i.WorkId
+            outer apply
+            (
+                select string_agg(cast(p.DisplayName as nvarchar(max)), N', ') within group (order by wc.Ordinal) as Authors
+                from dbo.WorkContributor wc
+                inner join dbo.Person p on p.Id = wc.PersonId
+                where wc.WorkId = i.WorkId
+                  and wc.RoleId = 1
+            ) a
             left join dbo.Edition e on e.Id = i.EditionId
             left join dbo.HouseholdLocation hl on hl.Id = i.LocationId
-            left join dbo.WorkSeries ws3 on ws3.WorkId = i.WorkId
+            left join dbo.WorkSeries ws3 on ws3.WorkId = i.WorkId and ws3.SeriesId = pg.SeriesId
             left join dbo.Series s on s.Id = ws3.SeriesId
-            where i.HouseholdId = @HouseholdId
-              and (@LibraryId is null or i.LibraryId = @LibraryId)
-              and (@Barcode is null or i.Barcode = @Barcode)
-              and (@Status is null or i.Status = @Status)
-              and (@NoLocation = 0 or i.LocationId is null)
-              and (@Location is null or i.LocationId = @Location)
-              and (@Verified is null
-                   or (@Verified = 1 and i.MetadataJson like N'%inventoryVerifiedDate%')
-                   or (@Verified = 0 and (i.MetadataJson is null or i.MetadataJson not like N'%inventoryVerifiedDate%')))
-              and (@Enriched is null
-                   or (@Enriched = 1 and i.MetadataJson like N'%enrichedAt%')
-                   or (@Enriched = 0 and (i.MetadataJson is null or i.MetadataJson not like N'%enrichedAt%')))
-              -- Ownership: 1 = still owned (not Previously Owned or Deleted), 2 = Previously Owned only.
-              and (@Ownership = 0
-                   or (@Ownership = 1 and (i.Status is null or i.Status not in (N'Previously Owned', N'Deleted')))
-                   or (@Ownership = 2 and i.Status = N'Previously Owned'))
-              {termClauses}
-              and (
-                    @TagNorm is null
-                 or exists (
-                        select 1
-                        from dbo.WorkTag wt
-                        inner join dbo.Tag t on t.Id = wt.TagId
-                        where wt.WorkId = i.WorkId
-                          and t.HouseholdId = @HouseholdId
-                          and t.NormalizedName = @TagNorm
-                 )
-              )
-              and (
-                    @SubjectNorm is null
-                 or exists (
-                        select 1
-                        from dbo.WorkSubject ws
-                        inner join dbo.SubjectHeading sh on sh.Id = ws.SubjectHeadingId
-                        where ws.WorkId = i.WorkId
-                          and sh.NormalizedText = @SubjectNorm
-                 )
-              )
-            -- i.Id and s.Id make the order unique, so paging never repeats or skips a row.
-            order by coalesce(i.AcquiredOn, cast(i.CreatedUtc as date)) desc, i.Title, i.Id, s.Id
-            offset @Skip rows fetch next @Take rows only;
+            order by pg.SortDate desc, pg.SortTitle, pg.Id, pg.SeriesId;
             """;
 
         using var conn = _connectionFactory.Create();
