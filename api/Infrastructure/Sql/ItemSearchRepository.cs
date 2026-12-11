@@ -54,89 +54,100 @@ public sealed class ItemSearchRepository : IItemSearchRepository
         parameters.Add("Take", take);
         parameters.Add("Skip", skip);
 
-        // Each word must match at least one field. Item columns are checked directly; the book's
-        // record, edition, place, authors, tags, subjects and ISBNs are each one small lookup.
+        // Each word must match at least one field. For each word, the matching books are found
+        // first, one simple look per kind of field (the book itself, its record, authors, edition,
+        // ISBNs, shelf, tags and subjects), and kept in a small table. The main query then only
+        // has to check that table, instead of trying every field on every book.
+        var termSetup = new System.Text.StringBuilder();
         var termClauses = new System.Text.StringBuilder();
         for (int idx = 0; idx < terms.Length; idx++)
         {
-            var paramName = $"@Q{idx}";
+            var q = $"@Q{idx}";
+            var hits = $"@Hits{idx}";
             parameters.Add($"Q{idx}", $"%{terms[idx]}%");
+            termSetup.AppendLine($"""
+                declare {hits} table (Id uniqueidentifier primary key);
+                insert {hits} (Id)
+                select i.Id
+                from dbo.LibraryItem i
+                where i.HouseholdId = @HouseholdId
+                  and (   i.Title like {q}
+                       or i.Barcode like {q}
+                       or i.Subtitle like {q}
+                       or i.Notes like {q}
+                       or i.Status like {q}
+                       or i.Condition like {q}
+                       or i.ReadStatus like {q}
+                       or i.MetadataJson like {q})
+                union
+                select i.Id
+                from dbo.LibraryItem i
+                inner join dbo.Work w on w.Id = i.WorkId
+                where i.HouseholdId = @HouseholdId
+                  and (   w.Title like {q}
+                       or w.OriginalTitle like {q}
+                       or w.Language like {q}
+                       or w.Description like {q}
+                       or w.MetadataJson like {q})
+                union
+                select i.Id
+                from dbo.LibraryItem i
+                inner join dbo.WorkContributor wc on wc.WorkId = i.WorkId and wc.RoleId = 1
+                inner join dbo.Person p on p.Id = wc.PersonId
+                where i.HouseholdId = @HouseholdId
+                  and p.DisplayName like {q}
+                union
+                select i.Id
+                from dbo.LibraryItem i
+                inner join dbo.Edition e on e.Id = i.EditionId
+                where i.HouseholdId = @HouseholdId
+                  and (   e.Publisher like {q}
+                       or cast(e.PublishedYear as varchar) like {q}
+                       or e.Format like {q}
+                       or e.Binding like {q}
+                       or e.EditionStatement like {q}
+                       or e.PlaceOfPublication like {q}
+                       or e.Language like {q}
+                       or e.MetadataJson like {q})
+                union
+                select i.Id
+                from dbo.LibraryItem i
+                inner join dbo.EditionIdentifier ei on ei.EditionId = i.EditionId
+                where i.HouseholdId = @HouseholdId
+                  and ei.Value like {q}
+                union
+                select i.Id
+                from dbo.LibraryItem i
+                inner join dbo.HouseholdLocation hl on hl.Id = i.LocationId
+                where i.HouseholdId = @HouseholdId
+                  and hl.Name like {q}
+                union
+                select i.Id
+                from dbo.LibraryItem i
+                inner join dbo.WorkTag wt on wt.WorkId = i.WorkId
+                inner join dbo.Tag t on t.Id = wt.TagId
+                where i.HouseholdId = @HouseholdId
+                  and t.Name like {q}
+                union
+                select i.Id
+                from dbo.LibraryItem i
+                inner join dbo.WorkSubject ws on ws.WorkId = i.WorkId
+                inner join dbo.SubjectHeading sh on sh.Id = ws.SubjectHeadingId
+                where i.HouseholdId = @HouseholdId
+                  and sh.Text like {q};
+                """);
+            // The series is checked on the row itself, because a book in two series shows once per series.
             termClauses.AppendLine($"""
-              and (
-                    i.Title like {paramName}
-                 or i.Barcode like {paramName}
-                 or i.Subtitle like {paramName}
-                 or i.Notes like {paramName}
-                 or i.Status like {paramName}
-                 or i.Condition like {paramName}
-                 or i.ReadStatus like {paramName}
-                 or s.Name like {paramName}
-                 or i.MetadataJson like {paramName}
-                 or exists (
-                      select 1
-                      from dbo.Work w
-                      where w.Id = i.WorkId
-                        and (   w.Title like {paramName}
-                             or w.OriginalTitle like {paramName}
-                             or w.Language like {paramName}
-                             or w.Description like {paramName}
-                             or w.MetadataJson like {paramName})
-                 )
-                 or exists (
-                      select 1
-                      from dbo.WorkContributor wc
-                      inner join dbo.Person p on p.Id = wc.PersonId
-                      where wc.WorkId = i.WorkId
-                        and wc.RoleId = 1
-                        and p.DisplayName like {paramName}
-                 )
-                 or exists (
-                      select 1
-                      from dbo.Edition e
-                      where e.Id = i.EditionId
-                        and (   e.Publisher like {paramName}
-                             or cast(e.PublishedYear as varchar) like {paramName}
-                             or e.Format like {paramName}
-                             or e.Binding like {paramName}
-                             or e.EditionStatement like {paramName}
-                             or e.PlaceOfPublication like {paramName}
-                             or e.Language like {paramName}
-                             or e.MetadataJson like {paramName})
-                 )
-                 or exists (
-                      select 1
-                      from dbo.HouseholdLocation hl
-                      where hl.Id = i.LocationId
-                        and hl.Name like {paramName}
-                 )
-                 or exists (
-                      select 1
-                      from dbo.WorkTag wt
-                      inner join dbo.Tag t on t.Id = wt.TagId
-                      where wt.WorkId = i.WorkId
-                        and t.Name like {paramName}
-                 )
-                 or exists (
-                      select 1
-                      from dbo.WorkSubject ws
-                      inner join dbo.SubjectHeading sh on sh.Id = ws.SubjectHeadingId
-                      where ws.WorkId = i.WorkId
-                        and sh.Text like {paramName}
-                 )
-                 or exists (
-                      select 1
-                      from dbo.EditionIdentifier ei
-                      where ei.EditionId = i.EditionId
-                        and ei.Value like {paramName}
-                 )
-              )
-            """);
+                  and (s.Name like {q} or exists (select 1 from {hits} h where h.Id = i.Id))
+                """);
         }
 
         // Two steps, so big libraries stay quick: first find the matching books using only their
         // ids and sort keys, and take one page of them; then load the full details for that page
-        // alone. Sorting thousands of rows with descriptions and notes attached was the slow part.
+        // alone, rather than sorting thousands of rows with descriptions and notes attached.
         var sql = $"""
+            set nocount on;
+            {termSetup}
             with Matches as
             (
                 select
