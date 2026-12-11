@@ -132,7 +132,8 @@ public static class BookProxyEndpoints
                         continue;
                     }
 
-                    var content = await response.Content.ReadAsStringAsync(ct);
+                    var content = BookProxyRules.RedactServerKey(
+                        await response.Content.ReadAsStringAsync(ct), current, keys.Value);
                     var contentType = response.Content.Headers.ContentType?.MediaType ?? "application/json";
                     return Results.Content(content, contentType, System.Text.Encoding.UTF8, status);
                 }

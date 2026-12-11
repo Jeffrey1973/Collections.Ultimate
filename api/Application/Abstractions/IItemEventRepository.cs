@@ -13,6 +13,6 @@ public interface IItemEventRepository
     /// <summary>Get the chronological timeline for a single item (newest first).</summary>
     Task<IReadOnlyList<ItemEventEntry>> GetTimelineAsync(ItemId itemId, CancellationToken ct);
 
-    /// <summary>Delete a single event entry.</summary>
-    Task<bool> DeleteAsync(Guid eventId, CancellationToken ct);
+    /// <summary>Deletes the event only when it belongs to the given item.</summary>
+    Task<bool> DeleteAsync(ItemId itemId, Guid eventId, CancellationToken ct);
 }

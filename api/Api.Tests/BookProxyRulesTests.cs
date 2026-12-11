@@ -30,6 +30,12 @@ public class BookProxyRulesTests
     [InlineData("https://www.loc.gov:8443/x")]
     [InlineData("http://169.254.169.254/latest/meta-data/")]
     [InlineData("http://localhost:5259/api/households")]
+    [InlineData("http://api2.isbndb.com/book/123")]       // keyed sites: https only
+    [InlineData("http://api.europeana.eu/record/v2/search.json?query=x")]
+    [InlineData("http://www.googleapis.com/books/v1/volumes?q=x")]
+    [InlineData("http://www.librarything.com/services/rest/1.1/")]
+    [InlineData("http://api.trove.nla.gov.au/v3/result?q=x")]
+    [InlineData("http://api.dp.la/v2/items?q=x")]
     public void Refuses_everything_else(string? url)
     {
         Assert.False(BookProxyRules.IsAllowed(url, out var uri));
@@ -85,5 +91,51 @@ public class BookProxyRulesTests
 
         Assert.Equal(original, uri);
         Assert.Null(header);
+    }
+
+    [Fact]
+    public void Echoed_key_is_removed_from_the_response()
+    {
+        const string body = """{"apikey":"server-eu","items":[{"title":"Dune"}]}""";
+        var cleaned = BookProxyRules.RedactServerKey(
+            body, new Uri("https://api.europeana.eu/record/v2/search.json?query=x"), new BookApiKeys { Europeana = "server-eu" });
+
+        Assert.DoesNotContain("server-eu", cleaned);
+        Assert.Contains("\"title\":\"Dune\"", cleaned);
+    }
+
+    [Fact]
+    public void Escaped_key_is_removed_too()
+    {
+        var cleaned = BookProxyRules.RedactServerKey(
+            "see https://api.dp.la/v2/items?api_key=a%2Bb%2Fc", new Uri("https://api.dp.la/v2/items"), new BookApiKeys { Dpla = "a+b/c" });
+
+        Assert.DoesNotContain("a%2Bb%2Fc", cleaned);
+    }
+
+    [Theory]
+    [InlineData("""{"apikey":"a+b\/c"}""")]                 // JSON escapes the slash
+    [InlineData("""{"apikey":"\u0061\u002Bb/c","n":[1,"x a+b/c"]}""")]  // unicode escapes, nested
+    public void Json_escaped_key_is_removed(string body)
+    {
+        var cleaned = BookProxyRules.RedactServerKey(
+            body, new Uri("https://api.europeana.eu/x"), new BookApiKeys { Europeana = "a+b/c" });
+
+        var parsed = System.Text.Json.Nodes.JsonNode.Parse(cleaned)!;
+        Assert.DoesNotContain("a+b/c", parsed.ToJsonString(new System.Text.Json.JsonSerializerOptions
+        {
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        }));
+        Assert.Equal("", (string?)parsed["apikey"]);
+    }
+
+    [Fact]
+    public void Responses_from_sites_without_keys_are_unchanged()
+    {
+        const string body = """{"apikey":"server-eu"}""";
+        Assert.Equal(body, BookProxyRules.RedactServerKey(
+            body, new Uri("https://www.loc.gov/search/"), new BookApiKeys { Europeana = "server-eu" }));
+        Assert.Equal(body, BookProxyRules.RedactServerKey(
+            body, new Uri("https://api.europeana.eu/x"), new BookApiKeys()));
     }
 }

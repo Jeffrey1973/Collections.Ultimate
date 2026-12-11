@@ -57,6 +57,10 @@ public static class BookProxyRules
             return false;
         if (!AllowedHosts.Contains(parsed.IdnHost))
             return false;
+        // Sites that get a server key are only called over https, so the key never travels in
+        // plain text. Redirect hops go through this check too.
+        if (KeyPlacement.ContainsKey(parsed.IdnHost) && parsed.Scheme != Uri.UriSchemeHttps)
+            return false;
         if (AllowedPathPrefixes.TryGetValue(parsed.IdnHost, out var prefix)
             && !parsed.AbsolutePath.StartsWith(prefix, StringComparison.Ordinal))
             return false;
@@ -93,6 +97,82 @@ public static class BookProxyRules
 
         var builder = new UriBuilder(uri) { Query = rebuilt.ToQueryString().Value?.TrimStart('?') ?? string.Empty };
         return (builder.Uri, null);
+    }
+
+    /// <summary>
+    /// Removes the server's key for <paramref name="uri"/>'s site from a response body. Some sites
+    /// echo the key back (Europeana returns it in an "apikey" field), and the body goes to the browser.
+    /// </summary>
+    public static string RedactServerKey(string body, Uri uri, BookApiKeys keys)
+    {
+        if (string.IsNullOrEmpty(body) || !KeyPlacement.TryGetValue(uri.IdnHost, out var placement))
+            return body;
+
+        var key = placement.Key(keys);
+        if (string.IsNullOrWhiteSpace(key))
+            return body;
+
+        // JSON can spell the key with escapes ("a+b\/c", "\u0061..."), so clean decoded string values first.
+        var redacted = RedactJsonStrings(body, key) ?? body;
+        redacted = redacted.Replace(key, string.Empty, StringComparison.Ordinal);
+        var escaped = Uri.EscapeDataString(key);
+        if (escaped != key)
+            redacted = redacted.Replace(escaped, string.Empty, StringComparison.OrdinalIgnoreCase);
+        return redacted;
+    }
+
+    /// <summary>The body with the key removed from every JSON string value, or null when it isn't JSON or holds no key.</summary>
+    private static string? RedactJsonStrings(string body, string key)
+    {
+        var trimmed = body.TrimStart();
+        if (trimmed.Length == 0 || (trimmed[0] != '{' && trimmed[0] != '['))
+            return null;
+
+        System.Text.Json.Nodes.JsonNode? root;
+        try { root = System.Text.Json.Nodes.JsonNode.Parse(body); }
+        catch (System.Text.Json.JsonException) { return null; }
+        if (root is null)
+            return null;
+
+        var changed = false;
+        root = Clean(root);
+        return changed
+            ? root!.ToJsonString(new System.Text.Json.JsonSerializerOptions
+            {
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            })
+            : null;
+
+        System.Text.Json.Nodes.JsonNode? Clean(System.Text.Json.Nodes.JsonNode? node)
+        {
+            switch (node)
+            {
+                case System.Text.Json.Nodes.JsonObject obj:
+                    foreach (var name in obj.Select(p => p.Key).ToList())
+                    {
+                        var child = obj[name];
+                        var cleaned = Clean(child);
+                        if (!ReferenceEquals(cleaned, child))
+                            obj[name] = cleaned; // only replaced values; a node can't be re-added to its own parent
+                    }
+                    return obj;
+                case System.Text.Json.Nodes.JsonArray arr:
+                    for (var i = 0; i < arr.Count; i++)
+                    {
+                        var child = arr[i];
+                        var cleaned = Clean(child);
+                        if (!ReferenceEquals(cleaned, child))
+                            arr[i] = cleaned;
+                    }
+                    return arr;
+                case System.Text.Json.Nodes.JsonValue value
+                    when value.TryGetValue<string>(out var text) && text.Contains(key, StringComparison.Ordinal):
+                    changed = true;
+                    return System.Text.Json.Nodes.JsonValue.Create(text.Replace(key, string.Empty, StringComparison.Ordinal));
+                default:
+                    return node;
+            }
+        }
     }
 }
 

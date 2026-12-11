@@ -55,6 +55,7 @@ builder.Services.Configure<BookApiKeys>(builder.Configuration.GetSection(BookApi
 builder.Services.AddAccountDeletion(builder.Configuration);
 builder.Services.AddHouseholdInvites();
 builder.Services.AddScoped<IHouseholdDeleteStore, HouseholdDeleteStore>();
+builder.Services.AddScoped<WorkAttachLock>();
 
 // Register Meilisearch
 var meiliUrl = builder.Configuration["Meilisearch:Url"] ?? "http://localhost:7700";
@@ -709,10 +710,11 @@ app.MapPost("/api/households/{householdId:guid}/items/merge-duplicates", async (
     var denied = await EnforceWriteAccessAsync(http, accountRepo, ahRepo, householdId, ct);
     if (denied is not null) return denied;
 
+    // Only this household's books can be deleted, and never the one being kept.
     var deleted = 0;
-    foreach (var id in request.DeleteItemIds)
+    foreach (var id in request.DeleteItemIds.Where(id => id != request.KeepItemId).Distinct())
     {
-        if (await repo.DeleteAsync(new ItemId(id), ct))
+        if (await repo.DeleteFromHouseholdAsync(new ItemId(id), new HouseholdId(householdId), ct))
             deleted++;
     }
     return Results.Ok(new { kept = request.KeepItemId, deleted });
@@ -741,7 +743,7 @@ app.MapPost("/api/households/{householdId:guid}/items/merge-all-duplicates", asy
         var keep = group.Items.OrderBy(i => i.CreatedUtc).First();
         foreach (var item in group.Items.Where(i => i.ItemId != keep.ItemId))
         {
-            if (await itemRepo.DeleteAsync(new ItemId(item.ItemId), ct))
+            if (await itemRepo.DeleteFromHouseholdAsync(new ItemId(item.ItemId), new HouseholdId(householdId), ct))
                 totalDeleted++;
         }
         groupsMerged++;
@@ -1300,6 +1302,9 @@ app.MapPost("/api/households/{householdId:guid}/items", async (
     IAccountRepository accountRepo,
     IAccountHouseholdRepository ahRepo,
     ILibraryRepository libraryRepo,
+    IEditionRepository editionRepo,
+    IHouseholdAccessLookup accessLookup,
+    WorkAttachLock attachLock,
     CancellationToken ct) =>
 {
     var denied = await EnforceWriteAccessAsync(http, accountRepo, ahRepo, householdId, ct);
@@ -1307,6 +1312,25 @@ app.MapPost("/api/households/{householdId:guid}/items", async (
 
     if (!await LibraryOwnership.AllowsAsync(libraryRepo, request.LibraryId, householdId, ct))
         return Results.BadRequest(new { error = LibraryOwnership.NotInHouseholdMessage });
+
+    // Linking an existing book record onto this shelf must not grant access to someone else's book.
+    var callerSub = http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? http.User.FindFirstValue("sub");
+    var callerId = await accessLookup.GetAccountIdAsync(callerSub!, ct);
+    if (callerId is null) return Results.Unauthorized();
+    // Held until the item is saved, so a second household linking the same book re-checks after us.
+    await using var heldLock = await attachLock.AcquireAsync(request.WorkId, TimeSpan.FromSeconds(10), ct);
+    if (heldLock is null)
+        return Results.Json(new { error = "Someone else is adding this book right now. Try again." }, statusCode: 503);
+    Guid? editionWorkId = request.EditionId is null
+        ? null
+        : (await editionRepo.GetByIdAsync(new EditionId(request.EditionId.Value), ct))?.WorkId.Value;
+    switch (await BookRecordAttach.CheckAsync(accessLookup, callerId.Value, request.WorkId, request.EditionId, editionWorkId, ct))
+    {
+        case BookRecordAttachOutcome.Forbidden:
+            return Results.Json(new { error = "You don't have access to this book." }, statusCode: 403);
+        case BookRecordAttachOutcome.EditionNotOfWork:
+            return Results.BadRequest(new { error = "That edition isn't part of this book." });
+    }
 
     // Resolve LibraryId: use provided or fall back to default
     Guid? resolvedLibraryId = request.LibraryId;
@@ -1731,7 +1755,8 @@ app.MapDelete("/api/items/{itemId:guid}/events/{eventId:guid}", async (
     IItemEventRepository repo,
     CancellationToken ct) =>
 {
-    var deleted = await repo.DeleteAsync(eventId, ct);
+    // Scoped to the item in the route, which the access check has already authorized.
+    var deleted = await repo.DeleteAsync(new ItemId(itemId), eventId, ct);
     return deleted ? Results.NoContent() : Results.NotFound();
 }).RequireAuthorization();
 
