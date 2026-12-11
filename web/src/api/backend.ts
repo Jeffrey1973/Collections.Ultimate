@@ -1,5 +1,7 @@
 // Backend API client for Collections Ultimate
 
+import { webOrigin } from '../native/platform'
+
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5259'
 
 // TODO: Replace with actual householdId from authentication
@@ -2313,7 +2315,8 @@ export type InviteAcceptResult =
 
 /** The address someone opens to join, built from the secret the server returns once. */
 export function inviteLinkUrl(token: string): string {
-  return `${window.location.origin}/invite/${token}`
+  // The website's address, also from inside the iPhone app
+  return `${webOrigin()}/invite/${token}`
 }
 
 /** Owner only: makes a one-time link that lets the person who opens it join with `role`. */
