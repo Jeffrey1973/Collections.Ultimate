@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { useHousehold } from '../context/HouseholdContext'
 import { useLibrary } from '../context/LibraryContext'
-import { createBook, mapBookToIngestRequest, getDedupIndex, normalizeTitle, getAllHouseholdLocations, createHouseholdLocation } from '../api/backend'
+import { createBook, mapBookToIngestRequest, getDedupIndex, normalizeTitle, getAllHouseholdLocations, createHouseholdLocation, isBookLimitError } from '../api/backend'
 import type { DedupIndex } from '../api/backend'
 import { lookupBookByISBN, searchBookMultiple } from '../api/books'
 import type { Book } from '../api/books'
@@ -431,6 +431,8 @@ export default function ImportBooksPage() {
   const importStartTimeRef = useRef<number>(0)
   const activeRowRef = useRef<HTMLTableRowElement | null>(null)
   const [importResults, setImportResults] = useState({ saved: 0, errors: 0, skipped: 0, duplicates: 0 })
+  // Set when the free book limit stopped the import, with the server's message.
+  const [limitMessage, setLimitMessage] = useState<string | null>(null)
   const [allowDuplicates, setAllowDuplicates] = useState(false)
   const [previewFilter, setPreviewFilter] = useState<'all' | 'duplicates-only' | 'new-only'>('all')
   const [dupScanDone, setDupScanDone] = useState(false)
@@ -609,6 +611,7 @@ export default function ImportBooksPage() {
     const existingTitles = new Set(dedupIndex.normalizedTitles.map(t => t.toUpperCase()))
     const existingIdents = new Set(dedupIndex.identifiers.map(i => i.toUpperCase()))
 
+    let stoppedByLimit: string | null = null
     for (let i = 0; i < rowsToImport.length; i++) {
       if (abortRef.current) break
 
@@ -849,6 +852,17 @@ export default function ImportBooksPage() {
         saved++
       } catch (err: any) {
         console.error(`Failed to import row ${i}:`, err)
+        if (isBookLimitError(err)) {
+          // The library is full: every later row would be refused too, so stop here.
+          // The row stays pending, so it can be imported once there is room.
+          stoppedByLimit = err.message
+          setImportRows(prev => {
+            const next = [...prev]
+            next[i] = { ...next[i], status: 'pending', enrichedBook, apiSources }
+            return next
+          })
+          break
+        }
         setImportRows(prev => {
           const next = [...prev]
           next[i] = { ...next[i], status: 'error', error: err.message || 'Unknown error', enrichedBook, apiSources }
@@ -864,6 +878,7 @@ export default function ImportBooksPage() {
     }
 
     setImportResults({ saved, errors, skipped, duplicates })
+    setLimitMessage(stoppedByLimit)
     setIsImporting(false)
     setStep('done')
   }, [importRows, selectedHousehold, selectedLibrary, source, allowDuplicates, dupScanDone, previewFilter, dupRowIndices])
@@ -1390,7 +1405,10 @@ export default function ImportBooksPage() {
             borderRadius: '12px', border: '1px solid #bbf7d0', marginBottom: '1.5rem',
           }}>
             <div style={{ fontSize: '3rem', marginBottom: '0.5rem' }}>✅</div>
-            <h2 style={{ fontSize: '1.5rem', fontWeight: 700, margin: '0 0 0.5rem' }}>Import Complete</h2>
+            <h2 style={{ fontSize: '1.5rem', fontWeight: 700, margin: '0 0 0.5rem' }}>{limitMessage ? 'Import stopped' : 'Import Complete'}</h2>
+            {limitMessage && (
+              <p role="alert" style={{ color: '#b45309', margin: '0 0 1rem' }}>{limitMessage}</p>
+            )}
             <div style={{ display: 'flex', justifyContent: 'center', gap: '2rem', fontSize: '0.95rem' }}>
               <div>
                 <span style={{ fontWeight: 700, color: '#16a34a', fontSize: '1.5rem' }}>{importResults.saved}</span>

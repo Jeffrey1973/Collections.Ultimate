@@ -5,7 +5,8 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import BookCard from '../components/BookCard.tsx'
 import CardCatalogView from '../components/CardCatalogView.tsx'
 import { Book } from '../api/books'
-import { getItems, friendlyErrorMessage, getHouseholdLocations, mapSearchResultToBook, softDeleteItem, hardDeleteItem, getUserPreference, setUserPreference, updateItem, createHouseholdLocation, moveItemToHousehold } from '../api/backend'
+import type { HouseholdPlan } from '../api/backend'
+import { getItems, getHouseholdPlan, friendlyErrorMessage, getHouseholdLocations, mapSearchResultToBook, softDeleteItem, hardDeleteItem, getUserPreference, setUserPreference, updateItem, createHouseholdLocation, moveItemToHousehold } from '../api/backend'
 import { useHousehold } from '../context/HouseholdContext'
 import { useLibrary } from '../context/LibraryContext'
 import { useIsPhone } from '../hooks/useIsPhone'
@@ -84,6 +85,8 @@ function LibraryPage() {
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   const [loadMoreFailed, setLoadMoreFailed] = useState(false)
   const [previousCount, setPreviousCount] = useState(0)
+  // The household's plan, for the free book limit line under the title (null until loaded).
+  const [plan, setPlan] = useState<HouseholdPlan | null>(null)
   const [restoreIndex, setRestoreIndex] = useState<number | null>(null)
   const savedFilters = useRef(loadSavedFilters())
   const [searchQuery, setSearchQuery] = useState(savedFilters.current.search ?? '')
@@ -404,6 +407,10 @@ function LibraryPage() {
       setBooks(appendPage<Book>([], result.items.map(mapSearchResultToBook)))
       setHasMore(hasMorePages(result.items.length, take))
       setPreviousCount(previous ?? result.totalCount)
+      // Best effort: without it the page just leaves out the free limit line.
+      getHouseholdPlan(selectedHousehold.id)
+        .then(p => { if (seq === loadSeq.current) setPlan(p) })
+        .catch(() => { if (seq === loadSeq.current) setPlan(null) })
     } catch (err) {
       if (seq !== loadSeq.current) return
       setError(friendlyErrorMessage(err, "We couldn't load your books. Please try again."))
@@ -712,6 +719,19 @@ function LibraryPage() {
             </button>
           )}
         </p>
+        {plan && plan.bookLimit !== null && (
+          <p
+            className="plan-usage"
+            style={{
+              margin: '0.25rem 0 0', fontSize: '0.85rem',
+              color: plan.books >= plan.bookLimit ? '#b45309' : '#64748b',
+            }}
+          >
+            {plan.books >= plan.bookLimit
+              ? `Your free plan is full: ${plan.books.toLocaleString()} of ${plan.bookLimit.toLocaleString()} books. The Family plan, coming soon, has no limit.`
+              : `Free plan: ${plan.books.toLocaleString()} of ${plan.bookLimit.toLocaleString()} books`}
+          </p>
+        )}
       </div>
 
       <form onSubmit={handleSearch} className="search-bar">

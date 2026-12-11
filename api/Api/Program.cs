@@ -14,6 +14,7 @@ using CollectionsUltimate.Api.Accounts;
 using CollectionsUltimate.Api.Export;
 using CollectionsUltimate.Api.Households;
 using CollectionsUltimate.Api.Invites;
+using CollectionsUltimate.Api.Plans;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -55,6 +56,7 @@ builder.Services.AddApiProtection(o => builder.Configuration.GetSection("RateLim
 builder.Services.Configure<BookApiKeys>(builder.Configuration.GetSection(BookApiKeys.SectionName));
 builder.Services.AddAccountDeletion(builder.Configuration);
 builder.Services.AddHouseholdInvites();
+builder.Services.AddHouseholdPlans(builder.Configuration);
 builder.Services.AddScoped<IHouseholdDeleteStore, HouseholdDeleteStore>();
 builder.Services.AddScoped<WorkAttachLock>();
 
@@ -211,6 +213,7 @@ app.MapLibraryExport();
 
 // ─── Household invite links (see Invites/HouseholdInviteEndpoints.cs) ──────────
 app.MapHouseholdInvites();
+app.MapHouseholdPlans();
 
 app.MapGet("/api/households", async (
     HttpContext http,
@@ -1331,10 +1334,16 @@ app.MapPost("/api/households/{householdId:guid}/items", async (
     IEditionRepository editionRepo,
     IHouseholdAccessLookup accessLookup,
     WorkAttachLock attachLock,
+    BookLimitGuard bookLimit,
     CancellationToken ct) =>
 {
     var denied = await EnforceWriteAccessAsync(http, accountRepo, ahRepo, householdId, ct);
     if (denied is not null) return denied;
+
+    // A free household stops at its book limit.
+    if (PlanRules.CountsTowardLimit(request.Status)
+        && await bookLimit.CheckRoomAsync(householdId, ct) is { } full)
+        return full;
 
     if (!await LibraryOwnership.AllowsAsync(libraryRepo, request.LibraryId, householdId, ct))
         return Results.BadRequest(new { error = LibraryOwnership.NotInHouseholdMessage });
@@ -1437,6 +1446,7 @@ app.MapPost("/api/households/{householdId:guid}/library/books", async (
     IAccountRepository accountRepo,
     IAccountHouseholdRepository ahRepo,
     ILibraryRepository libraryRepo,
+    BookLimitGuard bookLimit,
     CancellationToken ct) =>
 {
     var denied = await EnforceWriteAccessAsync(http, accountRepo, ahRepo, householdId, ct);
@@ -1445,6 +1455,11 @@ app.MapPost("/api/households/{householdId:guid}/library/books", async (
     // Check the library before anything is created, so a refusal leaves nothing behind.
     if (!await LibraryOwnership.AllowsAsync(libraryRepo, request.Item.LibraryId, householdId, ct))
         return Results.BadRequest(new { error = LibraryOwnership.NotInHouseholdMessage });
+
+    // The same for the free book limit (this is also how imports and moves add books).
+    if (PlanRules.CountsTowardLimit(request.Item.Status)
+        && await bookLimit.CheckRoomAsync(householdId, ct) is { } full)
+        return full;
 
     var work = new Work
     {
@@ -1830,6 +1845,7 @@ app.MapPatch("/api/items/{itemId:guid}", async (
     IAccountHouseholdRepository ahRepo,
     SqlConnectionFactory dbFactory,
     ILibraryRepository libraryRepo,
+    BookLimitGuard bookLimit,
     CancellationToken ct) =>
 {
     // Get item first to have access to WorkId and HouseholdId for tags
@@ -1840,6 +1856,14 @@ app.MapPatch("/api/items/{itemId:guid}", async (
     // Enforce write access for ReadOnly members
     var denied = await EnforceWriteAccessAsync(http, accountRepo, ahRepo, item.OwnerHouseholdId.Value, ct);
     if (denied is not null) return denied;
+
+    // Bringing a Previously Owned book back counts as adding one, so it needs room on a free plan.
+    var statusChange = ToPatchString(request.Status);
+    if (statusChange.IsSpecified
+        && !PlanRules.CountsTowardLimit(item.Status)
+        && PlanRules.CountsTowardLimit(statusChange.Value)
+        && await bookLimit.CheckRoomAsync(item.OwnerHouseholdId.Value, ct) is { } full)
+        return full;
 
     // A book can only move to a library of its own household.
     var libraryPatch = ToPatchGuid(request.LibraryId);
