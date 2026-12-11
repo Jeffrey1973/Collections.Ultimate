@@ -19,7 +19,8 @@ public interface IItemSearchRepository
         int take,
         int skip,
         CancellationToken ct,
-        ItemOwnership ownership = ItemOwnership.Any);
+        ItemOwnership ownership = ItemOwnership.Any,
+        ItemSort sort = ItemSort.Recent);
 
     /// <summary>Fetch full item data for a list of item IDs (preserves order).</summary>
     Task<IReadOnlyList<ItemSearchResult>> GetByIdsAsync(

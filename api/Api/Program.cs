@@ -309,6 +309,7 @@ app.MapGet("/api/households/{householdId:guid}/items", async (
     string? verified,
     string? enriched,
     string? ownership,
+    string? sort,
     int? take,
     int? skip,
     IItemSearchRepository repo,
@@ -327,13 +328,15 @@ app.MapGet("/api/households/{householdId:guid}/items", async (
     bool? enrichedFilter = enriched?.ToLowerInvariant() switch { "true" => true, "false" => false, _ => null };
     // Ownership (still owned vs previously owned) works in both searches, so it isn't a "filter" here.
     var ownershipFilter = ItemOwnershipParser.Parse(ownership);
+    // Meilisearch orders by best match; a chosen sort (title, author, shelf) uses the SQL search.
+    var sortOrder = ItemSortParser.Parse(sort);
     var hasFilters = tag is not null || subject is not null || barcode is not null
                   || status is not null || locationId is not null || libraryId is not null
                   || verifiedFilter is not null || enrichedFilter is not null;
 
     // Use Meilisearch for free-text queries (it has typo tolerance),
     // fall back to SQL when Meilisearch is unreachable or when using structured filters.
-    if (!string.IsNullOrWhiteSpace(q) && !hasFilters && await meili.IsHealthyAsync(ct))
+    if (!string.IsNullOrWhiteSpace(q) && !hasFilters && sortOrder == ItemSort.Recent && await meili.IsHealthyAsync(ct))
     {
         MeilisearchSearchResult? meiliResult = null;
         try
@@ -377,7 +380,8 @@ app.MapGet("/api/households/{householdId:guid}/items", async (
         actualTake,
         actualSkip,
         ct,
-        ownershipFilter);
+        ownershipFilter,
+        sortOrder);
 
     return Results.Ok(new { sqlPaged.TotalCount, Items = sqlPaged.Items });
 }).RequireAuthorization();
@@ -1106,7 +1110,7 @@ app.MapPost("/api/auth/login", async (
     if (string.IsNullOrEmpty(sub))
         return Results.Unauthorized();
 
-    var email =http.User.FindFirstValue(ClaimTypes.Email)
+    var email = http.User.FindFirstValue(ClaimTypes.Email)
              ?? http.User.FindFirstValue("email");
     var firstName = http.User.FindFirstValue(ClaimTypes.GivenName)
                  ?? http.User.FindFirstValue("given_name");

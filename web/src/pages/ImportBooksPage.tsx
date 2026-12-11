@@ -1,7 +1,8 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { useHousehold } from '../context/HouseholdContext'
 import { useLibrary } from '../context/LibraryContext'
-import { createBook, mapBookToIngestRequest, getDedupIndex, normalizeTitle, getAllHouseholdLocations, createHouseholdLocation, isBookLimitError } from '../api/backend'
+import { createBook, mapBookToIngestRequest, getDedupIndex, normalizeTitle, getAllHouseholdLocations, createHouseholdLocation, isBookLimitError, getHouseholdPlan, type HouseholdPlan } from '../api/backend'
+import { importLimitLine } from '../api/planRoom'
 import type { DedupIndex } from '../api/backend'
 import { lookupBookByISBN, searchBookMultiple } from '../api/books'
 import type { Book } from '../api/books'
@@ -433,6 +434,8 @@ export default function ImportBooksPage() {
   const [importResults, setImportResults] = useState({ saved: 0, errors: 0, skipped: 0, duplicates: 0 })
   // Set when the free book limit stopped the import, with the server's message.
   const [limitMessage, setLimitMessage] = useState<string | null>(null)
+  // The household's plan, so the preview can say up front when the free limit won't hold every row.
+  const [plan, setPlan] = useState<HouseholdPlan | null>(null)
   const [allowDuplicates, setAllowDuplicates] = useState(false)
   const [previewFilter, setPreviewFilter] = useState<'all' | 'duplicates-only' | 'new-only'>('all')
   const [dupScanDone, setDupScanDone] = useState(false)
@@ -495,6 +498,16 @@ export default function ImportBooksPage() {
     setImportRows(rows)
     setStep('preview')
   }, [rawRows, columnMapping, source])
+
+  // Load the plan when the preview opens (best effort: the server still stops at the limit).
+  useEffect(() => {
+    if (step !== 'preview' || !selectedHousehold) return
+    let cancelled = false
+    getHouseholdPlan(selectedHousehold.id)
+      .then(p => { if (!cancelled) setPlan(p) })
+      .catch(() => { if (!cancelled) setPlan(null) })
+    return () => { cancelled = true }
+  }, [step, selectedHousehold])
 
   // ─── Pre-scan for duplicates within the CSV (does NOT import) ───────────
 
@@ -563,6 +576,7 @@ export default function ImportBooksPage() {
     const isDup = dupRowIndices.has(originalIndex)
     return previewFilter === 'duplicates-only' ? isDup : !isDup
   })
+  const previewLimit = importLimitLine(plan, filteredImportRows.length)
 
   // ─── Import logic ──────────────────────────────────────────────────────
 
@@ -1203,11 +1217,24 @@ export default function ImportBooksPage() {
             </div>
             <div style={{ display: 'flex', gap: '0.5rem' }}>
               <button onClick={() => setStep('mapping')} style={{ ...btnStyle, ...btnSecondaryStyle }}>Back</button>
-              <button onClick={startImport} style={{ ...btnStyle, ...btnPrimaryStyle }}>
+              <button
+                onClick={startImport}
+                disabled={previewLimit?.full}
+                style={{ ...btnStyle, ...btnPrimaryStyle, ...(previewLimit?.full ? { opacity: 0.5, cursor: 'not-allowed' } : {}) }}
+              >
                 Start Import ({filteredImportRows.length} books)
               </button>
             </div>
           </div>
+
+          {previewLimit && (
+            <div role="status" style={{
+              marginBottom: '1rem', padding: '0.75rem 1rem', borderRadius: '8px',
+              border: '1px solid #fcd34d', backgroundColor: '#fffbeb', color: '#92400e', fontSize: '0.9rem',
+            }}>
+              {previewLimit.text}
+            </div>
+          )}
 
           {/* Duplicate options panel */}
           <div style={{
@@ -1401,10 +1428,11 @@ export default function ImportBooksPage() {
       {step === 'done' && (
         <div>
           <div style={{
-            textAlign: 'center', padding: '2rem', backgroundColor: '#f0fdf4',
-            borderRadius: '12px', border: '1px solid #bbf7d0', marginBottom: '1.5rem',
+            textAlign: 'center', padding: '2rem',
+            backgroundColor: limitMessage ? '#fffbeb' : '#f0fdf4',
+            borderRadius: '12px', border: `1px solid ${limitMessage ? '#fcd34d' : '#bbf7d0'}`, marginBottom: '1.5rem',
           }}>
-            <div style={{ fontSize: '3rem', marginBottom: '0.5rem' }}>✅</div>
+            <div aria-hidden="true" style={{ fontSize: '3rem', marginBottom: '0.5rem' }}>{limitMessage ? '⚠️' : '✅'}</div>
             <h2 style={{ fontSize: '1.5rem', fontWeight: 700, margin: '0 0 0.5rem' }}>{limitMessage ? 'Import stopped' : 'Import Complete'}</h2>
             {limitMessage && (
               <p role="alert" style={{ color: '#b45309', margin: '0 0 1rem' }}>{limitMessage}</p>
