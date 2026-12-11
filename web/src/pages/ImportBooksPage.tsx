@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { useHousehold } from '../context/HouseholdContext'
+import { useLibrary } from '../context/LibraryContext'
 import { createBook, mapBookToIngestRequest, getDedupIndex, normalizeTitle, getAllHouseholdLocations, createHouseholdLocation } from '../api/backend'
 import type { DedupIndex } from '../api/backend'
 import { lookupBookByISBN, searchBookMultiple } from '../api/books'
@@ -414,6 +415,7 @@ type Step = 'upload' | 'mapping' | 'preview' | 'importing' | 'done'
 
 export default function ImportBooksPage() {
   const { selectedHousehold } = useHousehold()
+  const { selectedLibrary } = useLibrary()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   // State
@@ -825,6 +827,8 @@ export default function ImportBooksPage() {
 
         // Add location to item
         if (resolvedLocationId) ingestRequest.item.locationId = resolvedLocationId
+        // Put the books in the library the person is looking at
+        if (selectedLibrary) ingestRequest.item.libraryId = selectedLibrary.id
         // Add extra metadata to item
         if (Object.keys(metadata).length > 0) {
           const existing = ingestRequest.item.metadataJson ? JSON.parse(ingestRequest.item.metadataJson) : {}
@@ -862,7 +866,7 @@ export default function ImportBooksPage() {
     setImportResults({ saved, errors, skipped, duplicates })
     setIsImporting(false)
     setStep('done')
-  }, [importRows, selectedHousehold, source, allowDuplicates, dupScanDone, previewFilter, dupRowIndices])
+  }, [importRows, selectedHousehold, selectedLibrary, source, allowDuplicates, dupScanDone, previewFilter, dupRowIndices])
 
   const cancelImport = () => { abortRef.current = true }
 

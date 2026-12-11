@@ -5,6 +5,7 @@ import BookSelectionModal from '../components/BookSelectionModal'
 import { searchBookMultiple, Book, type SearchHints } from '../api/books'
 import { createBook, friendlyErrorMessage, mapBookToIngestRequest, getDedupIndex, normalizeTitle, getAllHouseholdLocations, getItems, mapSearchResultToBook, IdentifierType, ContributorRole, SubjectScheme, type CreateBookIngestRequest } from '../api/backend'
 import { useHousehold } from '../context/HouseholdContext'
+import { useLibrary } from '../context/LibraryContext'
 import DuplicateComparison from '../components/DuplicateComparison'
 import { 
   FIELD_CATEGORIES, 
@@ -24,6 +25,7 @@ function AddBookPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const { selectedHousehold, isLoading: isLoadingHousehold } = useHousehold()
+  const { selectedLibrary } = useLibrary()
   const [showScanner, setShowScanner] = useState(false)
   const [showBookSelection, setShowBookSelection] = useState(false)
   const [searchResults, setSearchResults] = useState<Array<Partial<Book> & { isbn?: string }>>([])
@@ -238,6 +240,8 @@ function AddBookPage() {
         customFields: Object.keys(customFields).length > 0 ? customFields : undefined,
       }
       const bookRequest = mapBookToIngestRequest(finalData)
+      // Put the book in the library the person is looking at
+      if (selectedLibrary) bookRequest.item.libraryId = selectedLibrary.id
       await createBook(bookRequest, selectedHousehold.id)
       navigate('/library', { state: { refreshTs: Date.now() } })
     } catch (err) {

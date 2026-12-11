@@ -220,6 +220,8 @@ export interface CreateBookIngestRequest {
     notes?: string
     barcode?: string
     locationId?: string
+    /** Library to put the book in; the household's default library when left out */
+    libraryId?: string
     status?: string
     condition?: string
     acquiredOn?: string
