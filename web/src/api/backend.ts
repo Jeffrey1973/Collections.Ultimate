@@ -94,6 +94,26 @@ export class ApiError extends Error {
   }
 }
 
+/** True when the server refused a book because a free library is at its book limit. */
+export function isBookLimitError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 402
+}
+
+/** A household's plan and how many books count toward its limit (bookLimit null = no limit). */
+export interface HouseholdPlan {
+  plan: 'Free' | 'Family'
+  source: string | null
+  expiresUtc: string | null
+  bookLimit: number | null
+  books: number
+}
+
+export async function getHouseholdPlan(householdId: string): Promise<HouseholdPlan> {
+  const resp = await authFetch(`${API_BASE_URL}/api/households/${householdId}/plan`)
+  if (!resp.ok) throw new ApiError((await readApiError(resp)) ?? "We couldn't load your plan.", resp.status)
+  return resp.json()
+}
+
 // ─── Dedup index for import ─────────────────────────────────────────────────
 
 export interface DedupIndex {
@@ -1142,9 +1162,10 @@ export async function updateItem(
   })
 
   if (!response.ok) {
-    let detail = ''
-    try { detail = await response.text() } catch { /* ignore */ }
-    throw new Error(`Failed to update item (${response.status}): ${detail}`)
+    // A message from the server (such as the free book limit) can be shown as is.
+    const message = await readApiError(response)
+    if (message) throw new ApiError(message, response.status)
+    throw new Error(`Failed to update item (${response.status})`)
   }
 }
 

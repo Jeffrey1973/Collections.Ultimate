@@ -2,7 +2,7 @@ import { useDialogs } from '../components/Dialogs'
 import { useState, useEffect, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { getItem, uploadItemCover, deleteItemCover, verifyItem, unverifyItem } from '../api/backend'
-import { mapItemResponseToBook, softDeleteItem, hardDeleteItem, restoreItem, moveItemToHousehold } from '../api/backend'
+import { mapItemResponseToBook, softDeleteItem, hardDeleteItem, restoreItem, moveItemToHousehold, friendlyErrorMessage } from '../api/backend'
 import { Book } from '../api/books'
 import { FIELD_CATEGORIES, FIELD_DEFINITIONS } from '../config/field-config'
 import { useHousehold } from '../context/HouseholdContext'
@@ -98,7 +98,7 @@ function BookDetailPage() {
       loadBook(id)
     } catch (err) {
       console.error('Failed to restore:', err)
-      notify("We couldn't restore this book. Please try again.")
+      notify(friendlyErrorMessage(err, "We couldn't restore this book. Please try again."))
     }
   }
 

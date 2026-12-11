@@ -1,7 +1,7 @@
 import { useDialogs } from '../components/Dialogs'
 import { useState, useEffect, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { getItem, updateItem, mapItemResponseToBook, getAllHouseholdLocations, getAllHouseholdCategories, createHouseholdCategory, createHouseholdLocation, ContributorRole, IdentifierType } from '../api/backend'
+import { getItem, updateItem, friendlyErrorMessage, mapItemResponseToBook, getAllHouseholdLocations, getAllHouseholdCategories, createHouseholdCategory, createHouseholdLocation, ContributorRole, IdentifierType } from '../api/backend'
 import { Book } from '../api/books'
 import { FIELD_CATEGORIES, FIELD_DEFINITIONS, type FieldConfig } from '../config/field-config'
 import { useHousehold } from '../context/HouseholdContext'
@@ -385,7 +385,7 @@ function BookEditPage() {
 
       navigate(`/book/${id}`)
     } catch (err) {
-      setError('Failed to save changes')
+      setError(friendlyErrorMessage(err, 'Failed to save changes'))
       console.error('Failed to save:', err)
     } finally {
       setIsSaving(false)
