@@ -114,6 +114,14 @@ body {
   margin-bottom: 2rem;
 }
 
+/* The search box's wrapper in a search bar. min-width: 0 lets it shrink beside
+   the buttons on wide screens instead of pushing them off the row. */
+.search-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
 .search-input {
   flex: 1;
   width: 100%;
@@ -262,6 +270,8 @@ body {
     margin-bottom: 1rem;
   }
 
+  /* On phones the search box takes the whole first row, and the buttons wrap below it. */
+  .search-bar > .search-field,
   .search-bar > div:first-child {
     flex: 1 1 100%;
   }
